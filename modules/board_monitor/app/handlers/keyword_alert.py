@@ -287,23 +287,34 @@ async def list_keywords(message: Message) -> None:
         return
     factory = get_session_factory()
     async with factory() as session:
+        plan_name, plan = await _get_user_plan(session, message.from_user.id)
         rules = list((await session.scalars(
             select(KeywordRule).where(KeywordRule.owner_id == message.from_user.id)
             .order_by(KeywordRule.id)
         )).all())
+        allowed_rule_ids = set()
+        if plan.keyword_alert and plan.max_keywords > 0:
+            allowed_rule_ids = {rule.id for rule in rules[:plan.max_keywords]}
         lines = []
         for rule in rules:
             source_count = await session.scalar(select(func.count()).select_from(KeywordRuleSource).where(
                 KeywordRuleSource.rule_id == rule.id
             ))
-            status = "🟢 Aktif" if rule.is_active else "⏸ Nonaktif"
+            if not rule.is_active:
+                status = "⏸ Nonaktif"
+            elif not plan.keyword_alert:
+                status = "⏸ Fitur tidak aktif di paket"
+            elif rule.id not in allowed_rule_ids:
+                status = f"⏸ Di luar kuota {plan.max_keywords} keyword"
+            else:
+                status = "🟢 Aktif"
             lines.append(
                 f"• <code>{rule.id}</code> — <b>{html.escape(rule.keyword)}</b> · {status} · {source_count} sumber"
             )
     if not lines:
         await message.answer("Belum ada keyword. Tambahkan dengan /keyword_add.")
         return
-    await message.answer("<b>Keyword kamu</b>\n" + "\n".join(lines), parse_mode="HTML")
+    await message.answer(f"<b>Keyword kamu ({plan_name.upper()})</b>\n" + "\n".join(lines), parse_mode="HTML")
 
 
 @router.message(Command("my_keyword_sources"))
@@ -312,20 +323,38 @@ async def list_sources(message: Message) -> None:
         return
     factory = get_session_factory()
     async with factory() as session:
+        plan_name, plan = await _get_user_plan(session, message.from_user.id)
         sources = list((await session.scalars(
             select(KeywordSource).where(KeywordSource.owner_id == message.from_user.id)
             .order_by(KeywordSource.id)
         )).all())
+        allowed_source_ids = set()
+        if plan.keyword_alert and plan.max_keyword_sources > 0:
+            active_sources = [item for item in sources if item.is_active]
+            allowed_source_ids = {
+                item.id for item in active_sources[:plan.max_keyword_sources]
+            }
     if not sources:
         await message.answer("Belum ada base channel. Gunakan /keyword_source_add.")
         return
-    lines = [
-        f"• <code>{item.id}</code> — <b>{html.escape(item.chat_title)}</b> · "
-        f"{'🟢 Aktif' if item.is_active else '⏸ Nonaktif'} · "
-        f"Akun: {'System' if item.monitoring_identity == 'system' else 'Pribadi'}"
-        for item in sources
-    ]
-    await message.answer("<b>Base channel kamu</b>\n" + "\n".join(lines), parse_mode="HTML")
+    lines = []
+    for item in sources:
+        if not item.is_active:
+            status = "⏸ Nonaktif"
+        elif not plan.keyword_alert:
+            status = "⏸ Fitur tidak aktif di paket"
+        elif item.id not in allowed_source_ids:
+            status = f"⏸ Di luar kuota {plan.max_keyword_sources} sumber"
+        else:
+            status = "🟢 Dipantau"
+        lines.append(
+            f"• <code>{item.id}</code> — <b>{html.escape(item.chat_title)}</b> · {status} · "
+            f"Akun: {'System' if item.monitoring_identity == 'system' else 'Pribadi'}"
+        )
+    await message.answer(
+        f"<b>Base channel kamu ({plan_name.upper()})</b>\n" + "\n".join(lines),
+        parse_mode="HTML",
+    )
 
 
 @router.message(Command("keyword_toggle"))
