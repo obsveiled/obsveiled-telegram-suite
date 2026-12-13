@@ -4,7 +4,7 @@ The Board Monitor runtime is a persistent Python service, not a Cloudflare Worke
 
 ## Working directory
 
-Run commands from `modules/board_monitor`.
+Set the service's working/root directory to `modules/board_monitor` (the folder contains a `Procfile`), or run commands from that directory.
 
 ## Install
 
@@ -17,6 +17,8 @@ python -m pip install -r requirements-webhook.txt
 ```bash
 python -m app.suite_runtime
 ```
+
+The included `Procfile` uses the same start command.
 
 The runtime starts:
 - FastAPI private update adapter at `0.0.0.0:$PORT` (default 8080).
