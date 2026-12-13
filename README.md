@@ -55,5 +55,6 @@ Username Scanner is intentionally excluded. It remains its own bot and repositor
 - `docs/source-import-status.md`
 - `docs/unified-webhook.md`
 - `docs/board-monitor-runtime.md`
+- `docs/sillydev-staging.md`
 - `docs/cloudflare-deployment-checklist.md`
 - `docs/migration-plan.md`
