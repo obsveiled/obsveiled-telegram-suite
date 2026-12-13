@@ -436,3 +436,74 @@ test("heartbeat stops a runner that lost its per-user lease and refreshes active
   );
   assert.ok(writes.every((item) => item.options.expirationTtl > 0));
 });
+
+
+test("cancel still clears a known request when the per-user Durable Object is unavailable", async () => {
+  const requestId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const deleted = [];
+  const telegramCalls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes("api.telegram.org")) {
+      telegramCalls.push(JSON.parse(options.body));
+      return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch target: ${target}`);
+  };
+
+  const env = {
+    TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
+    BOT_TOKEN: "test-token",
+    SCAN_STATE: {
+      get: async (key) => {
+        if (key === "active:123") return requestId;
+        if (key === `heartbeat:${requestId}`) return String(Date.now());
+        if (key === `request:${requestId}`) return "123";
+        if (key === `owner:${requestId}`) return "123";
+        return null;
+      },
+      delete: async (key) => { deleted.push(key); },
+    },
+    LOGIN_STATE: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async (url) => new Response(JSON.stringify(
+          new URL(url).pathname === "/phase" ? { phase: "busy" } : { ok: true }
+        ), { status: 200 }),
+      }),
+    },
+    USER_STATE: {
+      idFromName: (name) => name,
+      get: () => ({ fetch: async () => { throw new Error("Durable Object temporarily unavailable"); } }),
+    },
+  };
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://worker.test/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": "webhook-secret",
+        },
+        body: JSON.stringify({
+          update_id: 5,
+          message: {
+            message_id: 13,
+            chat: { id: 123, type: "private" },
+            from: { id: 123 },
+            text: "/cancel",
+          },
+        }),
+      }),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.ok(deleted.includes("active:123"));
+    assert.equal(telegramCalls.length, 1);
+    assert.match(telegramCalls[0].text, /proses scan\/login milikmu dihentikan/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
