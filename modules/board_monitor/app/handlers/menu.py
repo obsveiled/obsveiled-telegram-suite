@@ -146,7 +146,6 @@ async def show_board_monitor(callback: CallbackQuery) -> None:
 async def show_account(callback: CallbackQuery) -> None:
     factory = get_session_factory()
     async with factory() as session:
-        user = await session.get(TelegramUser, callback.from_user.id)
         plan = (await get_effective_plan(session, callback.from_user.id)).capitalize()
     name = html.escape(" ".join(part for part in (
         callback.from_user.first_name or "",
