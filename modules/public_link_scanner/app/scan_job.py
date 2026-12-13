@@ -579,14 +579,15 @@ async def scan_account(chat_id):
         )
 
         for entity in getattr(result, "chats", []):
-            if not getattr(entity, "creator", False):
-                continue
-
+            # GetAdminedPublicChannelsRequest already limits this result to
+            # public channels administered by the authenticated account.
+            # Keep both creator-owned and admin-managed channels.
+            ownership = "creator" if getattr(entity, "creator", False) else "admin"
             add(
                 "owned_public",
                 entity_url(entity),
-                "owned_public_channels",
-                "creator",
+                "admined_public_channels",
+                ownership,
             )
 
         for row in rows:
