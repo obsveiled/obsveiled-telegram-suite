@@ -50,3 +50,16 @@ Use the Cloudflare Worker as the single Telegram webhook ingress. Keep the Publi
 Before choosing the exact service topology, test the Board Monitor dispatcher in webhook/feed-update mode and verify the hosting provider's persistent storage and always-on process behavior. Outbound Telegram Bot API calls from both modules must use the same main bot token and must not compete for update polling.
 
 No live bot token, webhook, production Worker, database, or hosting configuration was changed during this audit.
+
+## Follow-up integration audit (2026-12-13)
+
+The source-level integration has since been implemented in the new private repository:
+
+- The root Cloudflare Worker is the single webhook ingress and routes scanner updates to the scanner module while forwarding Board Monitor updates to the authenticated private adapter.
+- Board Monitor now has a FastAPI webhook adapter using persistent aiogram FSM storage, plus a separate long-running Telethon runtime. The unified Procfile starts `app.suite_runtime`; it does not start the legacy polling entry point.
+- The Board Monitor adapter checks `BOARD_MONITOR_INTERNAL_SECRET`; the Cloudflare ingress checks Telegram's webhook secret.
+- Board Monitor feature flags and quotas are enforced during runtime for existing records, not only when new items are configured.
+- User-specific controls and data views are restricted to private chats. Session transfer uses a one-time token and encrypted envelope; generated private key files are ignored by Git.
+- Automated CI currently passes 53 Board Monitor tests, 5 scanner Python tests, and 11 Worker JavaScript tests on the Python 3.12/3.13 matrix.
+
+The remaining blockers are live/staging concerns, not missing source integration: choose a persistent host and durable database volume, create new Cloudflare KV/DO resources, configure secrets, and test with a separate staging bot token. The old production Worker, production webhook, and original repositories remain untouched.
