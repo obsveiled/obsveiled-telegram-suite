@@ -33,6 +33,7 @@ Username Scanner is intentionally excluded. It remains its own bot and repositor
 - [x] Both original source trees imported without changing the originals.
 - [x] Single-webhook routing added to the Cloudflare Worker source.
 - [x] Private Board Monitor webhook adapter and persistent runtime entry point added.
+- [x] Unified `/start` menu added for Public Link Scanner, Board Monitor, account, and membership.
 - [x] Root GitHub Actions workflow dispatch and CI checks added.
 - [x] Isolated Wrangler config created with a placeholder KV namespace ID.
 - [ ] Verify latest CI after the most recent Worker routing changes.
