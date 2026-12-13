@@ -6,6 +6,9 @@ compatibility_date = "2026-12-13"
 workers_dev = true
 keep_vars = true # Preserve dashboard-configured variables during staging deploys.
 
+[vars]
+GITHUB_REPO = "obsveiled/obsveiled-telegram-suite"
+
 [[kv_namespaces]]
 binding = "SCAN_STATE"
 id = "581fff9753c244aca3559211dcb6e75c"
