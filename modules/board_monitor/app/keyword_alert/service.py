@@ -14,6 +14,7 @@ from app.database import (
     KeywordRuleSource,
     KeywordSource,
 )
+from app.plan_service import get_effective_plan, get_plan
 
 
 @dataclass(frozen=True)
@@ -120,9 +121,45 @@ async def find_keyword_matches(
     if monitoring_identity is not None:
         query = query.where(KeywordSource.monitoring_identity == monitoring_identity)
     rows = (await session.execute(query)).all()
+    if not rows:
+        return []
+
+    # Apply current plan limits at delivery time as well as at setup time. This
+    # keeps existing sources/rules from bypassing a downgrade or Owner limit edit.
+    allowed_sources: dict[int, set[int]] = {}
+    allowed_rules: dict[int, set[int]] = {}
+    for owner_id in {rule.owner_id for rule, _source in rows}:
+        plan_name = await get_effective_plan(session, owner_id)
+        plan = await get_plan(session, plan_name)
+        if not plan.keyword_alert or plan.max_keyword_sources <= 0 or plan.max_keywords <= 0:
+            allowed_sources[owner_id] = set()
+            allowed_rules[owner_id] = set()
+            continue
+        source_ids = list((await session.scalars(
+            select(KeywordSource.id)
+            .where(
+                KeywordSource.owner_id == owner_id,
+                KeywordSource.is_active.is_(True),
+            )
+            .order_by(KeywordSource.id)
+            .limit(plan.max_keyword_sources)
+        )).all())
+        rule_ids = list((await session.scalars(
+            select(KeywordRule.id)
+            .where(KeywordRule.owner_id == owner_id)
+            .order_by(KeywordRule.id)
+            .limit(plan.max_keywords)
+        )).all())
+        allowed_sources[owner_id] = set(source_ids)
+        allowed_rules[owner_id] = set(rule_ids)
+
     folded_text = message_text.casefold()
     matches = []
     for rule, source in rows:
+        if source.id not in allowed_sources.get(rule.owner_id, set()):
+            continue
+        if rule.id not in allowed_rules.get(rule.owner_id, set()):
+            continue
         if rule.normalized_keyword in folded_text:
             matches.append(KeywordMatch(
                 owner_id=rule.owner_id,
