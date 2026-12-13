@@ -40,19 +40,23 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 - [x] Define the shared logical account identity as Telegram user ID; keep Board Monitor Owner permissions scoped to its SQL-backed module.
 - [x] Preserve Board Monitor Basic/VIP defaults: 3/15 active boards and group/channel delivery restricted to VIP.
 - [x] Preserve Owner-editable Board Monitor plan limits, benefits, and message templates.
+- [x] Enforce Request Board and Keyword Alert features/quotas at runtime, including existing records after plan changes.
+- [x] Enforce Basic/VIP DM/group/channel permissions at notification delivery time and display plan-paused records to users.
 - [x] Keep Public Link Scanner membership-independent for the initial release; enforce five scans per rolling 60 minutes and one active scan per user.
 - [ ] Plan any database migration and rollback before moving production data.
 
 ## Phase 4 — Staging and verification
 
 - [x] Add automated CI for Python imports/tests and Worker JavaScript syntax.
-- [x] Confirm CI passed after the newest menu and Worker changes.
-- [ ] Test webhook signature and internal-secret enforcement.
+- [x] Confirm CI passed after the latest security and runtime changes: 52 Board Monitor tests, 5 scanner Python tests, and 11 Worker JavaScript tests on Python 3.12/3.13.
+- [x] Test Telegram webhook-secret rejection and Board Monitor internal-secret enforcement.
 - [ ] Test QR and OTP login, 2FA, cancellation, /clearall, and scan results.
-- [ ] Test Board Monitor parsing with the fixed 👤 separator, archive deduplication, VIP limits, and group/channel delivery.
-- [ ] Verify MTProto reconnection and FloodWait handling.
+- [x] Test Board Monitor parsing with the fixed 👤 separator, archive deduplication, Basic/VIP quotas, and group/channel delivery permissions.
+- [x] Add bounded FloodWait wait/retry tests for Public Link Scanner and keep Board Monitor connection/seed retries bounded.
+- [ ] Verify real MTProto reconnection behavior on the staging host.
 - [ ] Verify queues, archives, sessions, and database survive redeployment/restart.
-- [ ] Verify no second polling or webhook consumer exists for the shared bot token.
+- [x] Source audit confirms the unified Procfile starts the suite runtime only; Board Monitor does not poll or register a webhook.
+- [ ] Verify the host actually uses the provided Procfile command and no second process is configured.
 
 ## Phase 5 — Cloudflare readiness
 
