@@ -41,7 +41,7 @@ Username Scanner is intentionally excluded. It remains its own bot and repositor
 - [ ] Deploy and test the Board Monitor adapter on a persistent host with durable storage.
 - [ ] Create new Cloudflare KV/DO resources and configure secrets.
 - [ ] Test the entire flow with a separate staging bot token.
-- [ ] Plan and test shared user/membership data.
+- [x] Define the initial account policy: shared Telegram ID, Board Monitor Basic/VIP, and separate Public Link Scanner quota.
 - [ ] Production cutover with rollback.
 
 **Not ready for Cloudflare deployment.** No production webhook, production Worker, existing source repository, or live bot configuration has been changed.
