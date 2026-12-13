@@ -183,18 +183,31 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
             RequestBoard.chat_id == chat_id,
             RequestBoard.message_id == message_id,
         ))
-        if existing:
-            await state.clear()
-            await callback.answer(f"Board sudah terdaftar dengan ID {existing.id}.", show_alert=True)
-            return
-        board = RequestBoard(
-            owner_id=user.id,
-            chat_id=chat_id,
-            message_id=message_id,
-            source_name=source_name,
-            monitoring_identity=identity.label,
-        )
-        session.add(board)
+        reactivated = False
+        if existing is not None:
+            if existing.is_active:
+                await state.clear()
+                await callback.answer(f"Board sudah aktif dengan ID {existing.id}.", show_alert=True)
+                return
+            # Resume from a fresh baseline so entries created while disabled
+            # are not incorrectly reported as newly received requests.
+            existing.is_active = True
+            existing.source_name = source_name
+            existing.monitoring_identity = identity.label
+            existing.last_snapshot_json = "[]"
+            existing.last_snapshot_at = None
+            existing.last_gap_detected = False
+            board = existing
+            reactivated = True
+        else:
+            board = RequestBoard(
+                owner_id=user.id,
+                chat_id=chat_id,
+                message_id=message_id,
+                source_name=source_name,
+                monitoring_identity=identity.label,
+            )
+            session.add(board)
         await session.commit()
         await session.refresh(board)
         await ensure_default_templates(session)
@@ -207,11 +220,17 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
 
     await state.clear()
     if callback.message:
+        suffix = (
+            "\\n\\nBoard diaktifkan kembali. Snapshot awal baru akan diambil; "
+            "perubahan selama masa nonaktif tidak diarsipkan."
+            if reactivated else
+            "\\n\\nWorker akan mengambil snapshot awal lalu memantau perubahan berikutnya."
+        )
         await callback.message.answer(
-            confirmation + "\n\nWorker akan mengambil snapshot awal lalu memantau perubahan berikutnya.",
+            confirmation + suffix,
             parse_mode="HTML",
         )
-    await callback.answer("Board ditambahkan.")
+    await callback.answer("Board diaktifkan kembali." if reactivated else "Board ditambahkan.")
 
 
 @router.message(Command("my_boards"))
