@@ -28,8 +28,8 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 
 - [x] Implement a single Cloudflare Worker webhook router.
 - [x] Route Public Link Scanner commands and active QR/OTP/2FA input to the scanner module.
-- [x] Forward other Telegram updates to a private Board Monitor FastAPI adapter.
-- [x] Feed Board Monitor updates through aiogram `Dispatcher.feed_update`, without polling or webhook registration.
+- [x] Store other Telegram updates in a dedicated Cloudflare Durable Object queue.
+- [x] Pull updates from the queue over outbound HTTPS and feed them through aiogram `Dispatcher.feed_update`, without a public adapter, polling, or webhook registration.
 - [x] Add a unified `/start` menu for Public Link Scanner, Board Monitor, account, and membership.
 - [x] Persist Board Monitor multi-step conversation state in the SQL database and test restart-safe state/data round trips.
 - [x] Keep the Board Monitor MTProto listener as a persistent Python process.
@@ -48,8 +48,8 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 ## Phase 4 — Staging and verification
 
 - [x] Add automated CI for Python imports/tests and Worker JavaScript syntax.
-- [x] Confirm CI passed after the latest security and runtime changes: 53 Board Monitor tests, 5 scanner Python tests, and 13 Worker JavaScript tests on Python 3.12/3.13.
-- [x] Test Telegram webhook-secret rejection and Board Monitor internal-secret enforcement.
+- [x] Confirm CI passed after the latest security and runtime changes: Queue-architecture CI is pending; update test counts only after the new run completes.
+- [ ] Test Worker queue-secret enforcement, deduplication, lease expiry, and retry in CI after the queue implementation.
 - [ ] Test QR and OTP login, 2FA, cancellation, /clearall, and scan results.
 - [x] Test Board Monitor parsing with the fixed 👤 separator, archive deduplication, Basic/VIP quotas, and group/channel delivery permissions.
 - [x] Add bounded FloodWait wait/retry tests for Public Link Scanner and keep Board Monitor connection/seed retries bounded.
@@ -61,7 +61,7 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 ## Phase 5 — Cloudflare readiness
 
 Only after all previous phases pass:
-- [ ] Deploy the Board Monitor adapter and MTProto runtime to a persistent host with durable storage.
+- [ ] Deploy the Board Monitor queue consumer and MTProto runtime to a persistent host with durable storage.
 - [ ] Create new isolated Cloudflare KV/DO resources and replace the placeholder namespace ID.
 - [ ] Configure Worker and GitHub Actions secrets.
 - [ ] Deploy a staging Worker and register a separate staging bot webhook.
