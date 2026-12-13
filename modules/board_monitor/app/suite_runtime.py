@@ -1,37 +1,17 @@
-"""Single-host runtime for the private webhook adapter and MTProto listener.
-
-Run this only on a persistent Python host with durable storage. Cloudflare Worker
-remains the sole Telegram update ingress; this process must never poll Telegram.
-"""
+"""Single-host runtime for the HTTPS queue consumer and MTProto listener."""
 from __future__ import annotations
 
 import asyncio
 import logging
-import os
-
-import uvicorn
 
 from app.database import close_database, init_database
 # Register the persistent FSM table before the first metadata.create_all call.
 import app.fsm_storage  # noqa: F401
 from app.monitoring.worker import run_worker
+from app.queue_consumer import run_queue_consumer
+from app.webhook import start_board_monitor, stop_board_monitor
 
 logging.basicConfig(level=logging.INFO)
-
-
-async def run_webhook(stop_event: asyncio.Event) -> None:
-    config = uvicorn.Config(
-        "app.webhook:app",
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT", "8080")),
-        log_level="info",
-        proxy_headers=True,
-    )
-    server = uvicorn.Server(config)
-    try:
-        await server.serve()
-    finally:
-        stop_event.set()
 
 
 async def monitor_supervisor(stop_event: asyncio.Event) -> None:
@@ -66,12 +46,15 @@ async def monitor_supervisor(stop_event: asyncio.Event) -> None:
 
 async def main() -> None:
     await init_database()
+    await start_board_monitor()
     stop_event = asyncio.Event()
     try:
         async with asyncio.TaskGroup() as group:
-            group.create_task(run_webhook(stop_event), name="private-board-webhook")
+            group.create_task(run_queue_consumer(stop_event), name="board-update-queue")
             group.create_task(monitor_supervisor(stop_event), name="board-monitor-supervisor")
     finally:
+        stop_event.set()
+        await stop_board_monitor()
         await close_database()
 
 
