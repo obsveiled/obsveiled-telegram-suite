@@ -42,6 +42,35 @@ class BoardMonitorDispatcherTests(unittest.IsolatedAsyncioTestCase):
             })
         self.assertEqual(fake_dispatcher.calls, [(fake_bot, 42)])
 
+
+    async def test_dispatch_update_propagates_handled_handler_errors_for_queue_retry(self):
+        class FakeBot:
+            id = 123
+
+        class FakeDispatcher:
+            async def feed_update(self, bot, update):
+                event = type("Event", (), {
+                    "exception": ValueError("private update details"),
+                    "update": type("Update", (), {"message": None, "callback_query": None})(),
+                })()
+                await webhook.handle_dispatcher_error(event)
+
+        with (
+            patch.object(webhook, "bot", FakeBot()),
+            patch.object(webhook, "dispatcher", FakeDispatcher()),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "must be retried"):
+                await webhook.dispatch_update({
+                    "update_id": 43,
+                    "message": {
+                        "message_id": 2,
+                        "date": 1,
+                        "chat": {"id": 123, "type": "private"},
+                        "from": {"id": 123, "is_bot": False, "first_name": "Test"},
+                        "text": "/start",
+                    },
+                })
+
     async def test_startup_requires_https_queue_endpoint(self):
         with (
             patch.object(webhook, "bot", None),
