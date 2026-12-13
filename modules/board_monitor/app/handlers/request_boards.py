@@ -26,6 +26,9 @@ class AddBoard(StatesGroup):
 
 
 @router.message(Command("add_board"))
+    if message.chat.type != "private":
+        await message.answer("Pengelolaan Request Board hanya dapat dilakukan melalui chat pribadi bot.")
+        return
 async def start_add_board(message: Message, state: FSMContext) -> None:
     await state.clear()
     await state.set_state(AddBoard.waiting_for_link)
@@ -42,6 +45,10 @@ async def start_add_board(message: Message, state: FSMContext) -> None:
 @router.message(AddBoard.waiting_for_link)
 async def receive_board_link(message: Message, state: FSMContext) -> None:
     user = message.from_user
+    if message.chat.type != "private":
+        await state.clear()
+        await message.answer("Pengelolaan Request Board hanya dapat dilakukan melalui chat pribadi bot.")
+        return
     if user is None or not message.text:
         await message.answer("Kirim link pesan sebagai teks.")
         return
@@ -137,6 +144,10 @@ async def receive_board_link(message: Message, state: FSMContext) -> None:
 @router.callback_query(AddBoard.waiting_for_identity, F.data.startswith("board_identity:"))
 async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> None:
     user = callback.from_user
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Pengelolaan Request Board hanya dapat dilakukan melalui chat pribadi bot.", show_alert=True)
+        await state.clear()
+        return
     action = (callback.data or "").split(":", 1)[1]
     if action == "cancel":
         await state.clear()
@@ -246,6 +257,9 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
 async def list_my_boards(message: Message) -> None:
     if message.from_user is None:
         return
+    if message.chat.type != "private":
+        await message.answer("Pengelolaan Request Board hanya dapat dilakukan melalui chat pribadi bot.")
+        return
     factory = get_session_factory()
     async with factory() as session:
         plan_name, plan = await _get_user_plan(session, message.from_user.id)
@@ -295,6 +309,9 @@ async def list_my_boards(message: Message) -> None:
 async def show_board_archive(message: Message) -> None:
     if message.from_user is None:
         return
+    if message.chat.type != "private":
+        await message.answer("Pengelolaan Request Board hanya dapat dilakukan melalui chat pribadi bot.")
+        return
     parts = (message.text or "").split()
     if len(parts) not in {2, 3} or not parts[1].isdigit() or (
         len(parts) == 3 and not parts[2].isdigit()
@@ -343,6 +360,9 @@ async def show_board_archive(message: Message) -> None:
 @router.message(Command("remove_board"))
 async def remove_board(message: Message) -> None:
     if message.from_user is None:
+        return
+    if message.chat.type != "private":
+        await message.answer("Pengelolaan Request Board hanya dapat dilakukan melalui chat pribadi bot.")
         return
     parts = (message.text or "").split()
     if len(parts) != 2 or not parts[1].isdigit():
