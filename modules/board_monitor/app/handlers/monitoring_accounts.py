@@ -147,6 +147,9 @@ async def receive_encrypted_personal_session(message: Message) -> None:
 async def list_personal_connections(message: Message) -> None:
     if message.from_user is None:
         return
+    if message.chat.type != "private":
+        await message.answer("Informasi akun monitoring hanya dapat dilihat melalui chat pribadi bot.")
+        return
     factory = get_session_factory()
     async with factory() as session:
         record = await session.scalar(select(MonitoringIdentity).where(
@@ -169,6 +172,9 @@ async def list_personal_connections(message: Message) -> None:
 @router.message(Command("disconnect_telegram"))
 async def disconnect_personal_connection(message: Message) -> None:
     if message.from_user is None:
+        return
+    if message.chat.type != "private":
+        await message.answer("Koneksi akun pribadi hanya dapat dikelola melalui chat pribadi bot.")
         return
     factory = get_session_factory()
     async with factory() as session:
