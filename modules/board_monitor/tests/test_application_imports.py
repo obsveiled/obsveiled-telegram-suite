@@ -17,19 +17,21 @@ class ApplicationImportTests(unittest.TestCase):
         import app.handlers.destinations  # noqa: F401
         import app.monitoring.worker  # noqa: F401
         import app.suite_runtime  # noqa: F401
-        import app.webhook  # noqa: F401
-        from app.webhook import app as webhook_app, build_dispatcher
+        import app.queue_consumer  # noqa: F401
+        from app.webhook import build_dispatcher, dispatch_update
         dispatcher = build_dispatcher()
         self.assertIsNotNone(dispatcher)
+        self.assertTrue(callable(dispatch_update))
         from app.database import Base
-        self.assertIn(
-            "/internal/telegram/update",
-            {route.path for route in webhook_app.routes},
-        )
         self.assertIn("fsm_records", Base.metadata.tables)
         from app.config import Settings
-        settings = Settings(_env_file=None, BOARD_MONITOR_INTERNAL_SECRET="secret")
-        self.assertEqual(settings.internal_secret, "secret")
+        settings = Settings(
+            _env_file=None,
+            BOARD_MONITOR_QUEUE_URL="https://suite.example.workers.dev",
+            BOARD_MONITOR_QUEUE_SECRET="queue-secret",
+        )
+        self.assertEqual(settings.board_monitor_queue_url, "https://suite.example.workers.dev")
+        self.assertEqual(settings.board_monitor_queue_secret, "queue-secret")
 
 
 if __name__ == "__main__":
