@@ -19,7 +19,9 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 - [x] Add root ignore rules for secrets, sessions, local databases, and runtime files.
 - [x] Add integration-specific CI and source import documentation.
 - [x] Add Cloudflare Worker/Durable Object tests for login input phases, single-use input, active-scan leases, quota limits, webhook-secret rejection, and QR-mode routing/cancellation.
-- [x] Add automated persistent-FSM tests, including state/data recovery and per-user isolation.\n- [x] Fix scan queue stale detection and use a rolling 60-minute per-user quota; add regression coverage.\n- [x] Restrict Owner controls and MTProto session transfer to private chats.
+- [x] Add automated persistent-FSM tests, including state/data recovery and per-user isolation.
+- [x] Fix scan queue stale detection and use a rolling 60-minute per-user quota; add regression coverage.
+- [x] Restrict Owner controls and MTProto session transfer to private chats.
 - [x] Preserve both original repositories without modifying or deleting them.
 
 ## Phase 2 — Unified bot ingress (code implementation)
@@ -38,7 +40,7 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 - [ ] Define shared user identity and Owner permissions across modules.
 - [x] Preserve Board Monitor Basic/VIP defaults: 3/15 active boards and group/channel delivery restricted to VIP.
 - [x] Preserve Owner-editable Board Monitor plan limits, benefits, and message templates.
-- [ ] Decide whether Public Link Scanner should use any shared membership entitlement; its current scan quota/access policy must not change accidentally.
+- [x] Keep Public Link Scanner membership-independent for the initial release; enforce five scans per rolling 60 minutes and one active scan per user.
 - [ ] Plan any database migration and rollback before moving production data.
 
 ## Phase 4 — Staging and verification
