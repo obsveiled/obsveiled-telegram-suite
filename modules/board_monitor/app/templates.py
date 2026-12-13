@@ -53,10 +53,10 @@ TEMPLATE_SPECS: dict[str, TemplateSpec] = {
               "<b>PAKET VIP</b> 💎\nMaksimal {BOARD_LIMIT} board aktif. Notifikasi DM, grup, dan channel.",
               {"BOARD_LIMIT"}),
         _spec("board_added", "Board ditambahkan", "Konfirmasi board berhasil ditambahkan.",
-              "✅ <b>Request Board berhasil ditambahkan!</b>\\n"
-              "Board: <b>{BOARD_NAME}</b>\\n"
-              "ID: <code>{BOARD_ID}</code>\\n"
-              "Akun pemantau: <b>{MONITORING_ACCOUNT}</b>\\n"
+              "✅ <b>Request Board berhasil ditambahkan!</b>\n"
+              "Board: <b>{BOARD_NAME}</b>\n"
+              "ID: <code>{BOARD_ID}</code>\n"
+              "Akun pemantau: <b>{MONITORING_ACCOUNT}</b>\n"
               "Pesan sumber: <code>{MESSAGE_ID}</code>",
               {"BOARD_NAME", "BOARD_ID", "MONITORING_ACCOUNT", "MESSAGE_ID"}),
         _spec("board_new_request", "Request baru", "Notifikasi entri baru pada Request Board.",
