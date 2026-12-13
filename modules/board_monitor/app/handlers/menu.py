@@ -102,7 +102,10 @@ async def show_help(message: Message) -> None:
 @router.callback_query(F.data == "suite:home")
 async def show_suite_home(callback: CallbackQuery) -> None:
     if callback.message is not None:
-        await _send_menu(callback.message)
+        await callback.message.answer(
+            "Silakan pilih layanan yang ingin digunakan.",
+            reply_markup=_menu_keyboard(),
+        )
     await callback.answer()
 
 
