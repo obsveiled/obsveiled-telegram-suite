@@ -20,7 +20,9 @@ python -m app.suite_runtime
 
 The included `Procfile` uses the same start command.
 
-Run exactly one runtime replica for this database/monitoring identity set. Multiple replicas can open duplicate Telethon listeners and duplicate notifications; horizontal scaling needs distributed coordination that is not implemented yet.\n\nThe runtime starts:
+Run exactly one runtime replica for this database/monitoring identity set. Multiple replicas can open duplicate Telethon listeners and duplicate notifications; horizontal scaling needs distributed coordination that is not implemented yet.
+
+The runtime starts:
 - FastAPI private update adapter at `0.0.0.0:$PORT` (default 8080).
 - Persistent Telethon monitoring worker.
 - VIP expiry and daily digest background notifiers inside the adapter.
