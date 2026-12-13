@@ -70,6 +70,9 @@ async def add_keyword_rule(
         KeywordRule.normalized_keyword == normalized,
     ))
     if existing:
+        if not existing.is_active:
+            existing.is_active = True
+            await session.commit()
         return existing
     rule = KeywordRule(
         owner_id=owner_id,
