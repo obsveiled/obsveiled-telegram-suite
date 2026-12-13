@@ -20,6 +20,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from app.config import get_settings
 from app.database import init_database, get_session_factory
 from app.fsm_storage import PersistentFSMStorage
+from app.template_service import render_message
 from app.handlers.destinations import router as destinations_router
 from app.handlers.keyword_alert import router as keyword_alert_router
 from app.handlers.menu import router as menu_router
