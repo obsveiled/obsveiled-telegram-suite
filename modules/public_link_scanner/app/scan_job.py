@@ -169,7 +169,7 @@ def make_result_image(me, rows):
 
     y = 275
     draw.text(
-        (65, y), "PROFILE & CHANNEL MILIKMU",
+        (65, y), "PROFILE & CHANNEL YANG KAMU KELOLA",
         font=section_font, fill="#ffffff"
     )
     y += 65
