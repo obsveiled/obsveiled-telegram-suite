@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -58,6 +59,21 @@ class PlanServiceTests(unittest.IsolatedAsyncioTestCase):
             subscription = await grant_vip(session, 456, None, 99)
             self.assertIsNone(subscription.expires_at)
             self.assertEqual(await get_effective_plan(session, 456), "vip")
+
+    async def test_vip_renewal_resets_previous_expiry_notification(self):
+        now = datetime.now(timezone.utc)
+        async with self.factory() as session:
+            session.add(VIPSubscription(
+                user_id=789,
+                starts_at=now - timedelta(days=31),
+                expires_at=now - timedelta(days=1),
+                expired_notified_at=now - timedelta(hours=1),
+                granted_by=99,
+            ))
+            await session.commit()
+            renewed = await grant_vip(session, 789, 30, 99)
+            self.assertIsNone(renewed.expired_notified_at)
+            self.assertEqual(await get_effective_plan(session, 789), "vip")
 
 
 if __name__ == "__main__":
