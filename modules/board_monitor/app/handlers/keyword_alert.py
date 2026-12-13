@@ -1,0 +1,370 @@
+"""User-facing Keyword Alert keyword and source management."""
+from __future__ import annotations
+
+import re
+import html
+
+from aiogram import F, Router
+from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from sqlalchemy import func, or_, select
+
+from app.database import (
+    KeywordRule,
+    KeywordRuleSource,
+    KeywordSource,
+    MonitoringIdentity,
+    get_session_factory,
+)
+from app.keyword_alert.service import (
+    add_keyword_rule,
+    add_keyword_source,
+    attach_keyword_to_source,
+    delete_keyword_rule,
+)
+from app.plan_service import get_effective_plan, get_plan
+
+router = Router(name="keyword_alert")
+PUBLIC_LINK = re.compile(r"(?:https?://)?t\.me/([A-Za-z0-9_]+)(?:/[0-9]+)?")
+PRIVATE_LINK = re.compile(r"(?:https?://)?t\.me/c/([0-9]+)(?:/[0-9]+)?")
+
+
+class AddKeywordSource(StatesGroup):
+    waiting_for_link = State()
+    waiting_for_identity = State()
+
+
+async def _get_user_plan(session, user_id: int):
+    plan_name = await get_effective_plan(session, user_id)
+    return plan_name, await get_plan(session, plan_name)
+
+
+@router.message(Command("keyword_source_add"))
+async def start_add_source(message: Message, state: FSMContext) -> None:
+    if message.from_user is None:
+        return
+    await state.clear()
+    await state.set_state(AddKeywordSource.waiting_for_link)
+    await message.answer(
+        "📡 <b>Tambah base channel Keyword Alert</b>\n"
+        "Kirim link channel/grup Telegram. Untuk sumber privat, kirim link salah satu pesannya.\n\n"
+        "Pilih akun monitoring yang sudah bergabung dan dapat membaca sumber tersebut.",
+        parse_mode="HTML",
+    )
+
+
+@router.message(AddKeywordSource.waiting_for_link)
+async def receive_source_link(message: Message, state: FSMContext) -> None:
+    user = message.from_user
+    if user is None or not message.text:
+        await message.answer("Kirim link sumber sebagai teks.")
+        return
+    value = message.text.strip()
+    private = PRIVATE_LINK.search(value)
+    public = PUBLIC_LINK.search(value)
+    if private:
+        internal_chat_id = private.group(1)
+        chat_id = int(f"-100{internal_chat_id}")
+        title = f"Private source {internal_chat_id}"
+        username = None
+    elif public:
+        username = public.group(1)
+        try:
+            chat = await message.bot.get_chat(f"@{username}")
+        except Exception:
+            await message.answer("Sumber publik tidak dapat dikenali. Periksa kembali link-nya.")
+            return
+        chat_id = chat.id
+        title = chat.title or f"@{username}"
+    else:
+        await message.answer("Format link tidak dikenali. Kirim link Telegram yang valid.")
+        return
+
+    factory = get_session_factory()
+    async with factory() as session:
+        plan_name, plan = await _get_user_plan(session, user.id)
+        if not plan.keyword_alert:
+            await state.clear()
+            await message.answer(f"Keyword Alert belum diaktifkan untuk paket {plan_name.upper()}.")
+            return
+        current_count = await session.scalar(select(func.count()).select_from(KeywordSource).where(
+            KeywordSource.owner_id == user.id,
+            KeywordSource.is_active.is_(True),
+        ))
+        existing = await session.scalar(select(KeywordSource).where(
+            KeywordSource.owner_id == user.id,
+            KeywordSource.chat_id == chat_id,
+        ))
+        if existing is None and current_count >= plan.max_keyword_sources:
+            await state.clear()
+            await message.answer(
+                f"⚠️ Kuota base channel paket {plan_name.upper()} penuh "
+                f"({current_count}/{plan.max_keyword_sources})."
+            )
+            return
+        identities = list((await session.scalars(select(MonitoringIdentity).where(
+            MonitoringIdentity.is_active.is_(True),
+            or_(
+                MonitoringIdentity.identity_type == "system",
+                MonitoringIdentity.owner_id == user.id,
+            ),
+        ).order_by(MonitoringIdentity.id))).all())
+
+    if not identities:
+        await state.clear()
+        await message.answer("⚠️ Belum ada akun monitoring yang tersedia. Hubungi Owner.")
+        return
+
+    await state.update_data(
+        keyword_chat_id=chat_id,
+        keyword_chat_title=title,
+        keyword_chat_username=username,
+    )
+    await state.set_state(AddKeywordSource.waiting_for_identity)
+    rows = []
+    for identity in identities:
+        label = "🖥 System" if identity.identity_type == "system" else "👤 Akun pribadi"
+        rows.append([InlineKeyboardButton(
+            text=label,
+            callback_data=f"keyword_identity:{identity.id}",
+        )])
+    rows.append([InlineKeyboardButton(text="✖️ Batal", callback_data="keyword_identity:cancel")])
+    await message.answer(
+        "Pilih akun Telegram yang akan memantau base channel ini:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
+@router.callback_query(AddKeywordSource.waiting_for_identity, F.data.startswith("keyword_identity:"))
+async def choose_keyword_identity(callback: CallbackQuery, state: FSMContext) -> None:
+    user = callback.from_user
+    action = (callback.data or "").split(":", 1)[1]
+    if action == "cancel":
+        await state.clear()
+        await callback.answer("Dibatalkan.")
+        if callback.message:
+            await callback.message.answer("Penambahan base channel dibatalkan.")
+        return
+    if not action.isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    data = await state.get_data()
+    chat_id = data.get("keyword_chat_id")
+    title = data.get("keyword_chat_title")
+    username = data.get("keyword_chat_username")
+    if not isinstance(chat_id, int) or not isinstance(title, str):
+        await state.clear()
+        await callback.answer("Sesi penambahan berakhir. Ulangi /keyword_source_add.", show_alert=True)
+        return
+
+    factory = get_session_factory()
+    async with factory() as session:
+        identity = await session.get(MonitoringIdentity, int(action))
+        if identity is None or not identity.is_active or not (
+            identity.identity_type == "system"
+            or (identity.identity_type == "user" and identity.owner_id == user.id)
+        ):
+            await callback.answer("Akun monitoring tidak tersedia.", show_alert=True)
+            return
+        plan_name, plan = await _get_user_plan(session, user.id)
+        if not plan.keyword_alert:
+            await state.clear()
+            await callback.answer("Keyword Alert tidak aktif untuk paketmu.", show_alert=True)
+            return
+        current_count = await session.scalar(select(func.count()).select_from(KeywordSource).where(
+            KeywordSource.owner_id == user.id,
+            KeywordSource.is_active.is_(True),
+        ))
+        existing = await session.scalar(select(KeywordSource).where(
+            KeywordSource.owner_id == user.id,
+            KeywordSource.chat_id == chat_id,
+        ))
+        if existing is None and current_count >= plan.max_keyword_sources:
+            await state.clear()
+            await callback.answer("Kuota base channel sudah penuh.", show_alert=True)
+            return
+        source = await add_keyword_source(
+            session, user.id, chat_id, title, identity.label, username
+        )
+
+    await state.clear()
+    if callback.message:
+        await callback.message.answer(
+            "✅ <b>Base channel berhasil ditambahkan!</b>\n"
+            f"ID sumber: <code>{source.id}</code>\n"
+            f"Nama: <b>{html.escape(title)}</b>\n"
+            f"Akun pemantau: <b>{'System' if identity.identity_type == 'system' else 'Akun pribadi'}</b>\n\n"
+            "Hubungkan keyword ke sumber ini menggunakan /keyword_link.",
+            parse_mode="HTML",
+        )
+    await callback.answer("Base channel ditambahkan.")
+
+
+@router.message(Command("keyword_add"))
+async def add_keyword(message: Message) -> None:
+    user = message.from_user
+    if user is None:
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer("Format: <code>/keyword_add kata kunci</code>", parse_mode="HTML")
+        return
+    keyword = parts[1].strip()
+    factory = get_session_factory()
+    async with factory() as session:
+        plan_name, plan = await _get_user_plan(session, user.id)
+        if not plan.keyword_alert:
+            await message.answer(f"Keyword Alert belum diaktifkan untuk paket {plan_name.upper()}.")
+            return
+        current_count = await session.scalar(select(func.count()).select_from(KeywordRule).where(
+            KeywordRule.owner_id == user.id
+        ))
+        existing = await session.scalar(select(KeywordRule).where(
+            KeywordRule.owner_id == user.id,
+            KeywordRule.normalized_keyword == " ".join(keyword.split()).casefold(),
+        ))
+        if existing is None and current_count >= plan.max_keywords:
+            await message.answer(
+                f"⚠️ Kuota keyword paket {plan_name.upper()} penuh "
+                f"({current_count}/{plan.max_keywords})."
+            )
+            return
+        try:
+            rule = await add_keyword_rule(session, user.id, keyword)
+        except ValueError as exc:
+            await message.answer(f"⚠️ {exc}")
+            return
+    await message.answer(
+        f"✅ Keyword <b>{html.escape(rule.keyword)}</b> berhasil disimpan. ID: <code>{rule.id}</code>\n"
+        "Hubungkan ke satu atau beberapa base channel dengan /keyword_link.",
+        parse_mode="HTML",
+    )
+
+
+@router.message(Command("keyword_link"))
+async def link_keyword(message: Message) -> None:
+    user = message.from_user
+    parts = (message.text or "").split()
+    if user is None:
+        return
+    if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+        await message.answer(
+            "Format: <code>/keyword_link ID_KEYWORD ID_SUMBER</code>\n"
+            "Lihat ID melalui /my_keywords dan /my_keyword_sources.",
+            parse_mode="HTML",
+        )
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            await attach_keyword_to_source(session, user.id, int(parts[1]), int(parts[2]))
+        except ValueError as exc:
+            await message.answer(f"⚠️ {exc}")
+            return
+    await message.answer("🔗 Keyword berhasil dihubungkan ke base channel.")
+
+
+@router.message(Command("my_keywords"))
+async def list_keywords(message: Message) -> None:
+    if message.from_user is None:
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        rules = list((await session.scalars(
+            select(KeywordRule).where(KeywordRule.owner_id == message.from_user.id)
+            .order_by(KeywordRule.id)
+        )).all())
+        lines = []
+        for rule in rules:
+            source_count = await session.scalar(select(func.count()).select_from(KeywordRuleSource).where(
+                KeywordRuleSource.rule_id == rule.id
+            ))
+            status = "🟢 Aktif" if rule.is_active else "⏸ Nonaktif"
+            lines.append(
+                f"• <code>{rule.id}</code> — <b>{html.escape(rule.keyword)}</b> · {status} · {source_count} sumber"
+            )
+    if not lines:
+        await message.answer("Belum ada keyword. Tambahkan dengan /keyword_add.")
+        return
+    await message.answer("<b>Keyword kamu</b>\n" + "\n".join(lines), parse_mode="HTML")
+
+
+@router.message(Command("my_keyword_sources"))
+async def list_sources(message: Message) -> None:
+    if message.from_user is None:
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        sources = list((await session.scalars(
+            select(KeywordSource).where(KeywordSource.owner_id == message.from_user.id)
+            .order_by(KeywordSource.id)
+        )).all())
+    if not sources:
+        await message.answer("Belum ada base channel. Gunakan /keyword_source_add.")
+        return
+    lines = [
+        f"• <code>{item.id}</code> — <b>{html.escape(item.chat_title)}</b> · "
+        f"{'🟢 Aktif' if item.is_active else '⏸ Nonaktif'} · "
+        f"Akun: {'System' if item.monitoring_identity == 'system' else 'Pribadi'}"
+        for item in sources
+    ]
+    await message.answer("<b>Base channel kamu</b>\n" + "\n".join(lines), parse_mode="HTML")
+
+
+@router.message(Command("keyword_toggle"))
+async def toggle_keyword(message: Message) -> None:
+    if message.from_user is None:
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or not parts[1].isdigit() or parts[2].lower() not in {"on", "off"}:
+        await message.answer("Format: <code>/keyword_toggle ID_KEYWORD on|off</code>", parse_mode="HTML")
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        rule = await session.get(KeywordRule, int(parts[1]))
+        if rule is None or rule.owner_id != message.from_user.id:
+            await message.answer("Keyword tidak ditemukan.")
+            return
+        rule.is_active = parts[2].lower() == "on"
+        await session.commit()
+    await message.answer("Status keyword berhasil diubah.")
+
+
+
+@router.message(Command("keyword_source_toggle"))
+async def toggle_keyword_source(message: Message) -> None:
+    if message.from_user is None:
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or not parts[1].isdigit() or parts[2].lower() not in {"on", "off"}:
+        await message.answer(
+            "Format: <code>/keyword_source_toggle ID_SUMBER on|off</code>",
+            parse_mode="HTML",
+        )
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        source = await session.get(KeywordSource, int(parts[1]))
+        if source is None or source.owner_id != message.from_user.id:
+            await message.answer("Base channel tidak ditemukan.")
+            return
+        source.is_active = parts[2].lower() == "on"
+        await session.commit()
+    await message.answer("Status base channel berhasil diubah.")
+
+
+
+@router.message(Command("keyword_remove"))
+async def remove_keyword(message: Message) -> None:
+    if message.from_user is None:
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Format: <code>/keyword_remove ID_KEYWORD</code>", parse_mode="HTML")
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        removed = await delete_keyword_rule(session, message.from_user.id, int(parts[1]))
+    await message.answer("🗑 Keyword dan semua hubungannya berhasil dihapus." if removed else "Keyword tidak ditemukan.")
