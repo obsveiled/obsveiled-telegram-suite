@@ -36,9 +36,6 @@ async def owner_dashboard(message: Message) -> None:
     if message.chat.type != "private":
         await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
         return
-    if message.chat.type != "private":
-        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
-        return
     now = datetime.now(timezone.utc)
     factory = get_session_factory()
     async with factory() as session:
@@ -98,6 +95,9 @@ async def owner_dashboard(message: Message) -> None:
 @router.message(Command("owner_user"))
 async def owner_user_detail(message: Message) -> None:
     if not _is_owner(message.from_user.id if message.from_user else None):
+        return
+    if message.chat.type != "private":
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
         return
     parts = (message.text or "").split()
     if len(parts) != 2 or not parts[1].isdigit():
