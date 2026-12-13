@@ -60,6 +60,6 @@ The source-level integration has since been implemented in the new private repos
 - The Board Monitor adapter checks `BOARD_MONITOR_INTERNAL_SECRET`; the Cloudflare ingress checks Telegram's webhook secret.
 - Board Monitor feature flags and quotas are enforced during runtime for existing records, not only when new items are configured.
 - User-specific controls and data views are restricted to private chats. Session transfer uses a one-time token and encrypted envelope; generated private key files are ignored by Git.
-- Automated CI currently passes 53 Board Monitor tests, 5 scanner Python tests, and 11 Worker JavaScript tests on the Python 3.12/3.13 matrix.
+- Automated CI currently passes 53 Board Monitor tests, 5 scanner Python tests, and 13 Worker JavaScript tests on the Python 3.12/3.13 matrix.
 
 The remaining blockers are live/staging concerns, not missing source integration: choose a persistent host and durable database volume, create new Cloudflare KV/DO resources, configure secrets, and test with a separate staging bot token. The old production Worker, production webhook, and original repositories remain untouched.
