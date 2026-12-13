@@ -142,6 +142,27 @@ async def _message_url(event) -> str | None:
     return f"https://t.me/c/{internal_id}/{event.message.id}"
 
 
+async def _allowed_request_board_ids(session) -> set[int]:
+    """Return boards within each owner's current feature and active-board quota."""
+    active_boards = list((await session.scalars(
+        select(RequestBoard)
+        .where(RequestBoard.is_active.is_(True))
+        .order_by(RequestBoard.owner_id, RequestBoard.id)
+    )).all())
+    by_owner: dict[int, list[RequestBoard]] = {}
+    for board in active_boards:
+        by_owner.setdefault(board.owner_id, []).append(board)
+
+    allowed: set[int] = set()
+    for owner_id, owner_boards in by_owner.items():
+        plan_name = await get_effective_plan(session, owner_id)
+        plan = await get_plan(session, plan_name)
+        if not plan.request_board or plan.max_boards <= 0:
+            continue
+        allowed.update(board.id for board in owner_boards[:plan.max_boards])
+    return allowed
+
+
 async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
     if event.chat_id is None or event.message is None:
         return
@@ -155,6 +176,8 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                 RequestBoard.is_active.is_(True),
             )
         )).all())
+        allowed_board_ids = await _allowed_request_board_ids(session)
+        boards = [board for board in boards if board.id in allowed_board_ids]
         for board in boards:
             lock = _board_locks.setdefault(board.id, asyncio.Lock())
             async with lock:
@@ -214,6 +237,8 @@ async def _seed_new_board_snapshots(client: TelegramClient, identity_label: str)
                 RequestBoard.last_snapshot_at.is_(None),
             )
         )).all())
+        allowed_board_ids = await _allowed_request_board_ids(session)
+        boards = [board for board in boards if board.id in allowed_board_ids]
         loop = asyncio.get_running_loop()
         for board in boards:
             if loop.time() < _seed_retry_after.get(board.id, 0):
