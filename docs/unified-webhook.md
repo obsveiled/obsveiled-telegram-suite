@@ -1,0 +1,43 @@
+# Unified Telegram Webhook
+
+## Goal
+
+The integrated bot has exactly one Telegram Bot API webhook: the Cloudflare Worker at `/telegram/webhook`.
+
+- Public Link Scanner commands and active login input are handled by the scanner module in the Worker.
+- Board Monitor messages, commands, and callbacks are forwarded to the private Board Monitor update adapter.
+- The adapter validates an internal shared secret and feeds updates into the existing aiogram routers with `Dispatcher.feed_update`.
+- The adapter never calls `setWebhook`, `deleteWebhook`, or `start_polling`.
+- The Board Monitor MTProto listener continues as a separate persistent process and uses the same bot token only for outbound messages.
+
+## Worker routing
+
+Scanner-specific commands: `/scan`, `/cancel`, `/clearall`, `/resend`, and `/id`. Any private message while a scanner request is active is routed to the scanner to receive phone, OTP, or 2FA input. QR selection callbacks beginning with `scan_mode:` are also handled by the scanner.
+
+All other updates are forwarded to `BOARD_MONITOR_WEBHOOK_URL` using the `x-suite-internal-secret` header.
+
+## Required Worker variables/secrets
+
+- `BOT_TOKEN`: the single main bot token.
+- `TELEGRAM_WEBHOOK_SECRET`: Telegram webhook secret token.
+- `INTERNAL_SECRET`: scanner runner-to-Worker internal secret.
+- `LOGIN_INPUT_KEY`: scanner input encryption key.
+- `GITHUB_PAT`: token allowed to dispatch the integration repository's scan workflow.
+- `GITHUB_REPO`: exactly `obsveiled/obsveiled-telegram-suite`.
+- `BOARD_MONITOR_WEBHOOK_URL`: private/restricted HTTPS endpoint ending in `/internal/telegram/update`.
+- `BOARD_MONITOR_INTERNAL_SECRET`: long random secret matching the Board Monitor adapter environment.
+
+## Required Board Monitor runtime variables
+
+- `BOT_TOKEN`: the same main bot token used by the Cloudflare Worker.
+- `BOARD_MONITOR_INTERNAL_SECRET`: same secret as Worker.
+- Existing Board Monitor settings: `OWNER_TELEGRAM_IDS`, `API_ID`, `API_HASH`, `SESSION_ENCRYPTION_KEY`, `SESSION_TRANSFER_PRIVATE_KEY_B64`, `DATABASE_URL`, `TIMEZONE`.
+
+## Safety requirements
+
+1. Do not register Telegram's webhook until the private adapter is deployed and tested.
+2. Do not run `app.main` or `app.combined` in polling mode with the shared bot token.
+3. Keep `app.monitoring.worker` persistent and give it durable database/session storage.
+4. Do not share the old production Worker's KV or Durable Object namespaces with the new Worker.
+5. Keep the original Public Link Scanner deployment available for rollback until the new webhook passes staging tests.
+6. Configure the adapter URL to accept traffic only from the Cloudflare Worker where the hosting provider supports network restrictions; the internal secret remains mandatory regardless.
