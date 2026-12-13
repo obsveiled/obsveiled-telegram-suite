@@ -189,7 +189,12 @@ def make_result_image(me, rows):
             fill="#1d2b42",
         )
 
-        label = "PROFILE" if row["type"] == "profile" else "OWNER"
+        if row["type"] == "profile":
+            label = "PROFILE"
+        elif row["ownership"] == "creator":
+            label = "CREATOR"
+        else:
+            label = "ADMIN"
         draw.text(
             (78, y + 23), f"{index}. [{label}]",
             font=small_font, fill="#91b9ed"
