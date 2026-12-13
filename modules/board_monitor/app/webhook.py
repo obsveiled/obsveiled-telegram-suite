@@ -13,12 +13,12 @@ import os
 from contextlib import asynccontextmanager
 
 from aiogram import Bot, Dispatcher
-from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import Update
 from fastapi import FastAPI, Header, HTTPException, Request
 
 from app.config import get_settings
 from app.database import init_database, get_session_factory
+from app.fsm_storage import PersistentFSMStorage
 from app.handlers.destinations import router as destinations_router
 from app.handlers.keyword_alert import router as keyword_alert_router
 from app.handlers.menu import router as menu_router
@@ -43,7 +43,7 @@ background_tasks: list[asyncio.Task] = []
 
 
 def build_dispatcher() -> Dispatcher:
-    dp = Dispatcher(storage=MemoryStorage())
+    dp = Dispatcher(storage=PersistentFSMStorage())
     activity = UserActivityMiddleware()
     dp.message.outer_middleware(activity)
     dp.callback_query.outer_middleware(activity)
