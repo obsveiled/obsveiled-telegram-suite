@@ -171,6 +171,15 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
             await state.clear()
             await callback.answer("Fitur Request Board tidak aktif untuk paketmu.", show_alert=True)
             return
+        existing = await session.scalar(select(RequestBoard).where(
+            RequestBoard.owner_id == user.id,
+            RequestBoard.chat_id == chat_id,
+            RequestBoard.message_id == message_id,
+        ))
+        if existing is not None and existing.is_active:
+            await state.clear()
+            await callback.answer(f"Board sudah aktif dengan ID {existing.id}.", show_alert=True)
+            return
         active_count = await session.scalar(select(func.count()).select_from(RequestBoard).where(
             RequestBoard.owner_id == user.id,
             RequestBoard.is_active.is_(True),
@@ -187,17 +196,8 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
                 await callback.message.answer(limit_text, parse_mode="HTML")
             await callback.answer()
             return
-        existing = await session.scalar(select(RequestBoard).where(
-            RequestBoard.owner_id == user.id,
-            RequestBoard.chat_id == chat_id,
-            RequestBoard.message_id == message_id,
-        ))
         reactivated = False
         if existing is not None:
-            if existing.is_active:
-                await state.clear()
-                await callback.answer(f"Board sudah aktif dengan ID {existing.id}.", show_alert=True)
-                return
             # Resume from a fresh baseline so entries created while disabled
             # are not incorrectly reported as newly received requests.
             existing.is_active = True
