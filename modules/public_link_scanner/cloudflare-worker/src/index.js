@@ -612,9 +612,19 @@ export default {
       if (!validRequestId(requestId)) return json({ error: "invalid_request_id" }, 400);
       const chatId = await env.SCAN_STATE.get(`request:${requestId}`);
       if (!chatId || await env.SCAN_STATE.get(`active:${chatId}`) !== requestId) return json({ error: "request_not_active" }, 404);
-      await env.SCAN_STATE.put(`heartbeat:${requestId}`, String(Date.now()), { expirationTtl: 120 });
       const ownerId = await env.SCAN_STATE.get(`owner:${requestId}`);
-      if (ownerId) await userStateCall(env, ownerId, "/touch", "POST", { request_id: requestId });
+      if (!ownerId) return json({ error: "request_owner_missing" }, 404);
+      const lease = await userStateCall(env, ownerId, "/touch", "POST", { request_id: requestId });
+      if (!lease.ok) return json({ error: "user_lease_lost" }, 409);
+
+      // Keep the KV routing pointers alive for the full scan, not just the
+      // original one-hour TTL established at dispatch time.
+      await Promise.all([
+        env.SCAN_STATE.put(`heartbeat:${requestId}`, String(Date.now()), { expirationTtl: 120 }),
+        env.SCAN_STATE.put(`active:${chatId}`, requestId, { expirationTtl: 3600 }),
+        env.SCAN_STATE.put(`request:${requestId}`, chatId, { expirationTtl: 3600 }),
+        env.SCAN_STATE.put(`owner:${requestId}`, ownerId, { expirationTtl: 3600 }),
+      ]);
       return json({ ok: true });
     }
 
