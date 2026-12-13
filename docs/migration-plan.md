@@ -18,6 +18,7 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 - [x] Keep production Wrangler identifiers and production deployment workflow out of the new repository.
 - [x] Add root ignore rules for secrets, sessions, local databases, and runtime files.
 - [x] Add integration-specific CI and source import documentation.
+- [x] Add automated persistent-FSM tests, including state/data recovery and per-user isolation.
 - [x] Preserve both original repositories without modifying or deleting them.
 
 ## Phase 2 — Unified bot ingress (code implementation)
@@ -27,6 +28,7 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 - [x] Forward other Telegram updates to a private Board Monitor FastAPI adapter.
 - [x] Feed Board Monitor updates through aiogram `Dispatcher.feed_update`, without polling or webhook registration.
 - [x] Add a unified `/start` menu for Public Link Scanner, Board Monitor, account, and membership.
+- [x] Persist Board Monitor multi-step conversation state in the SQL database and test restart-safe state/data round trips.
 - [x] Keep the Board Monitor MTProto listener as a persistent Python process.
 - [ ] Verify the combined flow with a staging bot token and real Telegram updates.
 
