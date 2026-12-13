@@ -39,7 +39,7 @@ def _spec(key: str, title: str, description: str, default: str, extra=()):
 TEMPLATE_SPECS: dict[str, TemplateSpec] = {
     item.key: item for item in (
         _spec("start", "Pesan /start", "Pesan pertama saat pengguna membuka bot.",
-              "Halo <b>{NAME}</b>! 👋\n\nSelamat datang di <b>Board Monitor</b>.\nPantau board dan simpan riwayat request dengan lebih mudah."),
+              "Halo <b>{NAME}</b>! 👋\n\nSelamat datang di <b>Obsveiled Telegram Suite</b>.\nAkses Public Link Scanner dan Board Monitor dari satu tempat."),
         _spec("start_returning", "Pesan /start pengguna lama", "Pesan saat pengguna membuka bot kembali.",
               "Hai <b>{NAME}</b>! 👋\nSenang melihatmu kembali. Pilih layanan yang ingin kamu gunakan."),
         _spec("main_menu", "Menu utama", "Teks pengantar menu utama.",
