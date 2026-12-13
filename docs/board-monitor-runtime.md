@@ -4,7 +4,12 @@ The Board Monitor runtime is a persistent Python service, not a Cloudflare Worke
 
 ## Working directory
 
-Set the service's working/root directory to `modules/board_monitor` (the folder contains a `Procfile`), or run commands from that directory.
+Two deployment layouts are supported:
+
+- **Repository-root deployment:** use the root `requirements.txt` and root `Procfile`. The Procfile changes into `modules/board_monitor` before starting the suite runtime.
+- **Module-root deployment:** set the host's service root directory to `modules/board_monitor`, then use `requirements-webhook.txt` and the module's `Procfile`.
+
+Use only one runtime process. For a local `.env` file, place it at `modules/board_monitor/.env`; host-managed environment variables are preferred. The default SQLite path is relative to `modules/board_monitor`.
 
 ## Install
 
