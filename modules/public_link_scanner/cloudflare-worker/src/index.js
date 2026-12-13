@@ -155,7 +155,7 @@ async function deleteUserMessage(env, chatId, messageId) {
   }
 }
 
-async function processUpdate(update, env) {
+async function processScannerUpdate(update, env) {
   const callback = update.callback_query;
   if (callback) {
     const data = String(callback.data || "");
@@ -501,6 +501,49 @@ async function processUpdate(update, env) {
       : "🔳 *Mode QR dipilih!*\n\nMenyiapkan QR login resmi Telegram. Buka Telegram → Settings → Devices → Link Desktop Device saat QR muncul.\n\n🔐 Jangan bagikan QR kepada siapa pun.",
     parse_mode: "Markdown",
   });
+}
+
+
+async function forwardToBoardMonitor(update, env) {
+  const endpoint = String(env.BOARD_MONITOR_WEBHOOK_URL || "").trim();
+  const secret = String(env.BOARD_MONITOR_INTERNAL_SECRET || "");
+  if (!endpoint || !secret) {
+    throw new Error("Board Monitor adapter is not configured");
+  }
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-suite-internal-secret": secret,
+    },
+    body: JSON.stringify(update),
+  });
+  if (!response.ok) {
+    throw new Error(`Board Monitor adapter returned ${response.status}`);
+  }
+}
+
+async function processUpdate(update, env) {
+  const callback = update.callback_query;
+  if (callback && String(callback.data || "").startsWith("scan_mode:")) {
+    return processScannerUpdate(update, env);
+  }
+
+  const message = update.message;
+  const chat = message?.chat || callback?.message?.chat;
+  const user = message?.from || callback?.from;
+  if (chat?.type === "private" && user?.id !== undefined) {
+    const chatId = String(chat.id);
+    const activeRequest = await env.SCAN_STATE.get(`active:${chatId}`);
+    const text = typeof message?.text === "string" ? message.text.trim() : "";
+    const commandName = (text.split(/\\s+/, 1)[0] || "").split("@")[0];
+    const scannerCommands = new Set(["/scan", "/cancel", "/clearall", "/resend", "/id"]);
+    if (activeRequest || scannerCommands.has(commandName)) {
+      return processScannerUpdate(update, env);
+    }
+  }
+
+  return forwardToBoardMonitor(update, env);
 }
 
 export default {
