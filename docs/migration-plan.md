@@ -37,7 +37,7 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 
 ## Phase 3 — Shared management
 
-- [ ] Define shared user identity and Owner permissions across modules.
+- [x] Define the shared logical account identity as Telegram user ID; keep Board Monitor Owner permissions scoped to its SQL-backed module.
 - [x] Preserve Board Monitor Basic/VIP defaults: 3/15 active boards and group/channel delivery restricted to VIP.
 - [x] Preserve Owner-editable Board Monitor plan limits, benefits, and message templates.
 - [x] Keep Public Link Scanner membership-independent for the initial release; enforce five scans per rolling 60 minutes and one active scan per user.
