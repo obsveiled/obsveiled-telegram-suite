@@ -27,6 +27,8 @@ The runtime starts:
 
 It does **not** start aiogram polling and does **not** register or delete the Telegram webhook. Cloudflare Worker is the only Telegram update ingress.
 
+Conversation form state (aiogram FSM) is stored in the SQL database, so an ordinary service restart does not erase an in-progress multi-step setup. This depends on the database itself being on durable storage and available after restart.
+
 ## Required environment
 
 Copy the names from `.env.example` into the host's secret/environment settings. In addition to existing Board Monitor values, configure:
