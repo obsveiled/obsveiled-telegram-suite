@@ -239,6 +239,8 @@ async def _seed_new_board_snapshots(client: TelegramClient, identity_label: str)
                 RequestBoard.last_snapshot_at.is_(None),
             )
         )).all())
+        if not boards:
+            return
         allowed_board_ids = await _allowed_request_board_ids(session)
         boards = [board for board in boards if board.id in allowed_board_ids]
         loop = asyncio.get_running_loop()
