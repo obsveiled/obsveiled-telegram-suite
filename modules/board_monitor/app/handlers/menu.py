@@ -197,7 +197,8 @@ async def show_membership(callback: CallbackQuery) -> None:
         f"Status akun: <b>{current}</b>\n\n"
         f"{basic_intro}\n{plan_details(basic)}\n\n"
         f"{vip_intro}\n{plan_details(vip)}\n\n"
-        "Benefit dan batas paket dapat diatur oleh Owner."
+        "Benefit dan batas paket Board Monitor dapat diatur oleh Owner.\\n"
+        "Public Link Scanner memakai kuota terpisah: maksimal 5 scan dalam 60 menit."
     )
     if callback.message is not None:
         await callback.message.answer(text, parse_mode="HTML", reply_markup=_back_keyboard())
