@@ -44,7 +44,7 @@ Integration additions:
 - [x] Add a private Board Monitor webhook adapter.
 - [x] Add root scan workflow and CI checks.
 - [x] Add new isolated Wrangler configuration template.
-- [x] Run CI: Python imports/tests and Worker JavaScript syntax checks passed.
+- [x] Run CI: 53 Board Monitor tests, 5 Public Link Scanner Python tests, and 11 Cloudflare Worker JavaScript tests pass; Python matrix covers 3.12 and 3.13.
 - [ ] Deploy/test the Board Monitor adapter on a persistent host with durable storage.
 - [ ] Create new Cloudflare KV/DO resources and configure Worker secrets.
 - [ ] Test with a separate staging bot token.
