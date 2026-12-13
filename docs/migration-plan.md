@@ -18,7 +18,7 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 - [x] Keep production Wrangler identifiers and production deployment workflow out of the new repository.
 - [x] Add root ignore rules for secrets, sessions, local databases, and runtime files.
 - [x] Add integration-specific CI and source import documentation.
-- [x] Add Cloudflare Worker/Durable Object tests for login input phases, single-use input, active-scan leases, quota limits, and webhook-secret rejection.
+- [x] Add Cloudflare Worker/Durable Object tests for login input phases, single-use input, active-scan leases, quota limits, webhook-secret rejection, and QR-mode routing/cancellation.
 - [x] Add automated persistent-FSM tests, including state/data recovery and per-user isolation.
 - [x] Preserve both original repositories without modifying or deleting them.
 
