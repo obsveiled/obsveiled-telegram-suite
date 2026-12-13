@@ -365,7 +365,26 @@ async def toggle_keyword_source(message: Message) -> None:
         if source is None or source.owner_id != message.from_user.id:
             await message.answer("Base channel tidak ditemukan.")
             return
-        source.is_active = parts[2].lower() == "on"
+        should_activate = parts[2].lower() == "on"
+        if should_activate and not source.is_active:
+            plan_name, plan = await _get_user_plan(session, message.from_user.id)
+            if not plan.keyword_alert:
+                await message.answer(f"Keyword Alert belum diaktifkan untuk paket {plan_name.upper()}.")
+                return
+            current_count = await session.scalar(select(func.count()).select_from(KeywordSource).where(
+                KeywordSource.owner_id == message.from_user.id,
+                KeywordSource.is_active.is_(True),
+            ))
+            if current_count >= plan.max_keyword_sources:
+                await ensure_default_templates(session)
+                limit_text = await render_message(session, "usage_limit", {
+                    "PLAN": plan_name.upper(),
+                    "CURRENT_COUNT": current_count,
+                    "USAGE_LIMIT": plan.max_keyword_sources,
+                })
+                await message.answer(limit_text, parse_mode="HTML")
+                return
+        source.is_active = should_activate
         await session.commit()
     await message.answer("Status base channel berhasil diubah.")
 
