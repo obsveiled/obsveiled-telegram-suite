@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextvars import ContextVar
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -37,10 +38,12 @@ settings = get_settings()
 bot: Bot | None = None
 dispatcher: Dispatcher | None = None
 background_tasks: list[asyncio.Task] = []
+_dispatch_failed: ContextVar[bool] = ContextVar("board_dispatch_failed", default=False)
 
 
 async def handle_dispatcher_error(event: ErrorEvent) -> bool:
     """Send the Owner-editable generic error text without logging update contents."""
+    _dispatch_failed.set(True)
     logger.error("Unhandled Board Monitor handler error: %s", type(event.exception).__name__)
     update = event.update
     message = update.message
@@ -108,7 +111,13 @@ async def dispatch_update(payload: dict) -> None:
     if bot is None or dispatcher is None:
         raise RuntimeError("Board Monitor dispatcher is not ready.")
     update = Update.model_validate(payload, context={"bot": bot})
-    await dispatcher.feed_update(bot, update)
+    token = _dispatch_failed.set(False)
+    try:
+        await dispatcher.feed_update(bot, update)
+        if _dispatch_failed.get():
+            raise RuntimeError("A Board Monitor handler failed; queue item must be retried.")
+    finally:
+        _dispatch_failed.reset(token)
 
 
 async def stop_board_monitor() -> None:
