@@ -155,3 +155,91 @@ test("UserState enforces the hourly scan quota even after active leases are rele
   }));
   assert.deepEqual(await sixth.json(), { accepted: false, reason: "rate_limit" });
 });
+
+
+test("QR busy phase routes ordinary text to Board Monitor but keeps /cancel in scanner", async () => {
+  const requestId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const boardCalls = [];
+  const telegramCalls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target.startsWith("https://board.test/")) {
+      boardCalls.push({ url: target, body: JSON.parse(options.body) });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    if (target.includes("api.telegram.org")) {
+      telegramCalls.push({ url: target, body: JSON.parse(options.body) });
+      return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch target: ${target}`);
+  };
+
+  const env = {
+    TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
+    BOARD_MONITOR_WEBHOOK_URL: "https://board.test/internal/telegram/update",
+    BOARD_MONITOR_INTERNAL_SECRET: "board-secret",
+    BOT_TOKEN: "test-token",
+    SCAN_STATE: {
+      get: async (key) => key === "active:123" ? requestId : null,
+      delete: async () => {},
+    },
+    LOGIN_STATE: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async (url) => {
+          const path = new URL(url).pathname;
+          return new Response(JSON.stringify(
+            path === "/phase" ? { phase: "busy" } : { ok: true }
+          ), { status: 200 });
+        },
+      }),
+    },
+    USER_STATE: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async (url) => {
+          const path = new URL(url).pathname;
+          return new Response(JSON.stringify(
+            path === "/state" ? { active: null } : { released: true }
+          ), { status: 200 });
+        },
+      }),
+    },
+  };
+
+  const sendUpdate = async (text) => worker.fetch(
+    new Request("https://worker.test/telegram/webhook", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-telegram-bot-api-secret-token": "webhook-secret",
+      },
+      body: JSON.stringify({
+        update_id: text === "/cancel" ? 2 : 1,
+        message: {
+          message_id: 10,
+          chat: { id: 123, type: "private" },
+          from: { id: 123 },
+          text,
+        },
+      }),
+    }),
+    env,
+  );
+
+  try {
+    const ordinaryText = await sendUpdate("hello during QR login");
+    assert.equal(ordinaryText.status, 200);
+    assert.equal(boardCalls.length, 1);
+    assert.equal(boardCalls[0].body.message.text, "hello during QR login");
+
+    const cancel = await sendUpdate("/cancel");
+    assert.equal(cancel.status, 200);
+    assert.equal(boardCalls.length, 1);
+    assert.equal(telegramCalls.length, 1);
+    assert.match(telegramCalls[0].url, /sendMessage$/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
