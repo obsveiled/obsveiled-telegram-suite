@@ -16,6 +16,8 @@ class ApplicationImportTests(unittest.TestCase):
         import app.handlers.owner_dashboard  # noqa: F401
         import app.handlers.destinations  # noqa: F401
         import app.monitoring.worker  # noqa: F401
+        import app.webhook  # noqa: F401
+        import app.suite_runtime  # noqa: F401
 
 
 if __name__ == "__main__":
