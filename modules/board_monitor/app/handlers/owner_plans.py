@@ -71,6 +71,18 @@ def _display_value(field: str, value) -> str:
 async def open_plan_manager(message: Message, state: FSMContext) -> None:
     if not _is_owner(message.from_user.id if message.from_user else None):
         return
+    if message.chat.type != "private":
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
+        return
     await state.clear()
     await message.answer(
         "<b>Pengaturan Paket</b>\nPilih paket yang ingin kamu atur. "
@@ -84,6 +96,9 @@ async def open_plan_manager(message: Message, state: FSMContext) -> None:
 async def handle_plan_callback(callback: CallbackQuery, state: FSMContext) -> None:
     if not _is_owner(callback.from_user.id):
         await callback.answer("Khusus Owner.", show_alert=True)
+        return
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Pengaturan Owner hanya dapat digunakan di chat pribadi.", show_alert=True)
         return
     parts = (callback.data or "").split(":")
     action = parts[1] if len(parts) > 1 else ""
