@@ -45,7 +45,7 @@ class PersistentFSMStorage(BaseStorage):
             if record is None:
                 record = FSMRecord(key=_serialize_key(key), state=value, data_json="{}")
                 session.add(record)
-            elif value is None and not record.data_json.strip():
+            elif value is None and record.data_json.strip() in {"", "{}"}:
                 await session.delete(record)
             else:
                 record.state = value
