@@ -11,6 +11,12 @@ Do not deploy until every required item below is complete.
 
 Wrangler is configured with `keep_vars = true` so dashboard-managed non-secret variables are not silently removed during deploys. Keep the KV namespace ID and Durable Object migrations isolated to this new Worker.
 
+## Board Monitor transport security gate
+
+The current Worker-to-FastAPI adapter is a push request. Configure `BOARD_MONITOR_WEBHOOK_URL` only when it points to a trusted HTTPS origin with a valid certificate. Do not use a raw public HTTP address or assume an internal-secret header encrypts the payload.
+
+Silly Development's free Python server currently exposes an address and port without providing HTTPS for that server endpoint. It is therefore **not compatible with the current push adapter as-is**. Before using it, either provide a trusted HTTPS origin or implement and test a pull-based queue where the Python process retrieves updates from Cloudflare over outbound HTTPS.
+
 ## Worker secrets and variables
 
 Secrets:
