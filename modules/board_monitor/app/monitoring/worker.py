@@ -359,14 +359,15 @@ async def _handle_new_message(bot: Bot, identity_label: str, event) -> None:
                     await release_alert_delivery(
                         session, match, event.chat_id, event.message.id
                     )
-            except Exception:
+            except Exception as exc:
                 await release_alert_delivery(
                     session, match, event.chat_id, event.message.id
                 )
-                logger.exception(
-                    "Keyword alert delivery failed (owner_id=%s, rule_id=%s)",
+                logger.error(
+                    "Keyword alert delivery failed (owner_id=%s, rule_id=%s): %s",
                     match.owner_id,
                     match.rule_id,
+                    type(exc).__name__,
                 )
 
 
