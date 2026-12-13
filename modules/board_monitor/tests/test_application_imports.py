@@ -25,6 +25,9 @@ class ApplicationImportTests(unittest.TestCase):
             {route.path for route in webhook_app.routes},
         )
         self.assertIn("fsm_records", Base.metadata.tables)
+        from app.config import Settings
+        settings = Settings(_env_file=None, BOARD_MONITOR_INTERNAL_SECRET="secret")
+        self.assertEqual(settings.internal_secret, "secret")
 
 
 if __name__ == "__main__":
