@@ -541,7 +541,21 @@ async function processUpdate(update, env) {
     const text = typeof message?.text === "string" ? message.text.trim() : "";
     const commandName = (text.split(/\s+/, 1)[0] || "").split("@")[0];
     const scannerCommands = new Set(["/scan", "/clearall", "/resend", "/id"]);
-    const isLoginInput = activeRequest && (!commandName.startsWith("/") || commandName === "/cancel");
+    let scannerAcceptsText = false;
+    if (activeRequest) {
+      try {
+        const loginState = await loginStateCall(env, activeRequest, "/phase");
+        scannerAcceptsText = !loginState.phase ||
+          ["phone", "otp", "2fa"].includes(loginState.phase);
+      } catch (_) {
+        // Keep the login input path available if the phase lookup is transiently unavailable.
+        scannerAcceptsText = true;
+      }
+    }
+    const isLoginInput = activeRequest && (
+      commandName === "/cancel" ||
+      (!commandName.startsWith("/") && scannerAcceptsText)
+    );
     if (isLoginInput || scannerCommands.has(commandName)) {
       return processScannerUpdate(update, env);
     }
