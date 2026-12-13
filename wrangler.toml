@@ -5,7 +5,7 @@ name = "obsveiled-telegram-suite"
 main = "modules/public_link_scanner/cloudflare-worker/src/index.js"
 compatibility_date = "2026-12-13"
 workers_dev = true
-keep_vars = false
+keep_vars = true # Preserve dashboard-configured variables during staging deploys.
 
 [[kv_namespaces]]
 binding = "SCAN_STATE"
