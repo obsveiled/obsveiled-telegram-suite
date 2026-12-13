@@ -67,6 +67,12 @@ When registering the staging webhook, include at least `message` and `callback_q
 - [ ] No second bot polling or webhook process exists.
 - [ ] Observe memory usage on the selected free host; do not scale replicas without distributed listener coordination.
 
+## Delivery and dead-letter semantics
+
+The queue provides **at-least-once delivery**, not exactly-once processing. If Python completes a handler but crashes before acknowledging the lease, the same Telegram update can be dispatched again after lease expiry. Handlers that create externally visible effects must therefore be checked for idempotency before production cutover.
+
+After 20 unsuccessful claims, an update is moved to the dead-letter list. To minimize retention of private Telegram message content, the dead-letter record stores only the update ID, attempt count, and move timestamp; it does **not** retain the original update payload and cannot be replayed from the dead-letter list. Treat this as a potentially lost update: inspect dead-letter counts during staging, investigate the handler failure, and do not claim zero-loss delivery. A future recovery workflow would need an explicitly approved retention/encryption design.
+
 ## Production cutover
 
 Only after all staging checks pass:
