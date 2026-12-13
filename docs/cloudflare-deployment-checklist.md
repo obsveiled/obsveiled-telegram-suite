@@ -6,16 +6,21 @@ Do not deploy until every required item below is complete.
 
 - [ ] Create a new KV namespace for `SCAN_STATE`; do not reuse the old production namespace.
 - [ ] Replace the placeholder KV namespace ID in `wrangler.toml`.
-- [ ] Create/deploy the new Worker with the `LoginState` and `UserState` Durable Object classes and migrations.
+- [ ] Deploy the new Worker with the `LoginState`, `UserState`, and `BoardMonitorQueue` Durable Object classes and migrations v1/v2.
 - [ ] Confirm the new Worker has no production webhook configured yet.
 
 Wrangler is configured with `keep_vars = true` so dashboard-managed non-secret variables are not silently removed during deploys. Keep the KV namespace ID and Durable Object migrations isolated to this new Worker.
 
-## Board Monitor transport security gate
+## Queue transport
 
-The current Worker-to-FastAPI adapter is a push request. Configure `BOARD_MONITOR_WEBHOOK_URL` only when it points to a trusted HTTPS origin with a valid certificate. Do not use a raw public HTTP address or assume an internal-secret header encrypts the payload.
+Board Monitor no longer exposes a public HTTP/FastAPI endpoint. The Worker writes incoming Board Monitor updates to the `BoardMonitorQueue` Durable Object. The Python runtime pulls and acknowledges them using outbound HTTPS requests.
 
-Silly Development's free Python server currently exposes an address and port without providing HTTPS for that server endpoint. It is therefore **not compatible with the current push adapter as-is**. Before using it, either provide a trusted HTTPS origin or implement and test a pull-based queue where the Python process retrieves updates from Cloudflare over outbound HTTPS.
+- [ ] Generate a long random `BOARD_MONITOR_QUEUE_SECRET`.
+- [ ] Set the same secret in the Worker secret store and Python host environment.
+- [ ] Set Python `BOARD_MONITOR_QUEUE_URL` to the base HTTPS URL of the new Worker.
+- [ ] Verify `/internal/queue/claim` and `/internal/queue/ack` reject missing/wrong secrets.
+- [ ] Verify the queue survives a Python process restart and redelivers an unacknowledged lease.
+- [ ] Review dead-letter records and queue capacity monitoring before production use.
 
 ## Worker secrets and variables
 
@@ -25,11 +30,10 @@ Secrets:
 - [ ] `INTERNAL_SECRET`.
 - [ ] `LOGIN_INPUT_KEY`.
 - [ ] `GITHUB_PAT` with workflow-dispatch permission for the new private repository.
-- [ ] `BOARD_MONITOR_INTERNAL_SECRET`.
+- [ ] `BOARD_MONITOR_QUEUE_SECRET`.
 
 Variables:
 - [ ] `GITHUB_REPO=obsveiled/obsveiled-telegram-suite`.
-- [ ] `BOARD_MONITOR_WEBHOOK_URL=https://<private-board-monitor-host>/internal/telegram/update`.
 
 GitHub Actions secrets for the scan runner:
 - [ ] `BOT_TOKEN` — same staging bot token.
@@ -45,9 +49,12 @@ When registering the staging webhook, include at least `message` and `callback_q
 
 ## Staging verification
 
-- [ ] Board Monitor adapter health endpoint responds.
-- [ ] Board Monitor adapter rejects requests without the internal secret.
-- [ ] Worker forwards /start and Board Monitor callbacks correctly.
+- [ ] Python queue consumer starts and successfully polls the Worker over HTTPS.
+- [ ] Worker queue endpoints reject requests without the queue secret.
+- [ ] Board Monitor update is enqueued, claimed, dispatched, and acknowledged.
+- [ ] An unacknowledged update becomes available after lease expiry.
+- [ ] Duplicate Telegram `update_id` values are not enqueued twice.
+- [ ] Worker routes /start and Board Monitor callbacks correctly.
 - [ ] /scan QR and /scan OTP remain functional.
 - [ ] Scanner phone/OTP/2FA inputs are routed to the active scanner request only.
 - [ ] /cancel and /clearall remain scoped to the requesting user.
@@ -56,8 +63,9 @@ When registering the staging webhook, include at least `message` and `callback_q
 - [ ] VIP is limited to 15 boards and can use group/channel destinations.
 - [ ] Owner-editable plan limits and message templates still work.
 - [ ] Telethon worker reconnects and respects FloodWait.
-- [ ] Database, archives, sessions, and pending state survive a runtime restart.
+- [ ] Database, archives, sessions, and pending FSM state survive a runtime restart.
 - [ ] No second bot polling or webhook process exists.
+- [ ] Observe memory usage on the selected free host; do not scale replicas without distributed listener coordination.
 
 ## Production cutover
 
