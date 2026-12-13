@@ -29,6 +29,9 @@ def _weekday_name(value: datetime) -> str:
 
 @router.message(CommandStart())
 async def handle_start(message: Message) -> None:
+    if message.chat.type != "private":
+        await message.answer("Untuk mulai menggunakan bot, buka chat pribadi bot lalu kirim /start.")
+        return
     telegram_user = message.from_user
     if telegram_user is None:
         return
