@@ -18,7 +18,7 @@ The existing Public Link Scanner uses a Cloudflare Worker plus GitHub Actions to
 
 ### Board Monitor execution
 
-Board Monitor uses Python/aiogram for bot interactions and Telethon for persistent MTProto event monitoring. The implementation separates bot update ingress from the long-running MTProto listener: the Cloudflare Worker forwards Board Monitor updates to a private authenticated FastAPI adapter, while the Telethon listener runs under the same persistent Python suite runtime. The host must provide durable writable storage.
+Board Monitor uses Python/aiogram for bot interactions and Telethon for persistent MTProto event monitoring. The implementation separates bot update ingress from the long-running MTProto listener: the Cloudflare Worker stores Board Monitor updates in a dedicated Durable Object queue, and the persistent Python suite runtime claims and acknowledges them through outbound HTTPS. The Python host does not expose a public update endpoint. The host must provide durable writable storage.
 
 Do not run both polling and webhook consumers for the same bot token. The integrated design must have exactly one update-ingress mechanism.
 
