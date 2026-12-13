@@ -15,6 +15,7 @@ from app.template_service import render_message
 from app.plan_service import (
     EDITABLE_FEATURES,
     EDITABLE_LIMITS,
+    claim_vip_grant_event,
     get_plan,
     grant_vip,
     list_vip_subscriptions,
@@ -210,6 +211,18 @@ async def owner_grant_vip(message: Message) -> None:
     try:
         factory = get_session_factory()
         async with factory() as session:
+            claimed = await claim_vip_grant_event(
+                session,
+                message.from_user.id,
+                message.chat.id,
+                message.message_id,
+                int(parts[1]),
+            )
+            if not claimed:
+                await message.answer(
+                    "Perintah VIP ini sudah pernah diproses. Periksa status pengguna sebelum mengirim perintah baru."
+                )
+                return
             subscription = await grant_vip(session, int(parts[1]), days, message.from_user.id)
             target = await session.get(TelegramUser, int(parts[1]))
             expiry = (
