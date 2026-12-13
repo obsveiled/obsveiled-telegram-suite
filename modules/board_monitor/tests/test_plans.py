@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.database import Base, VIPSubscription
 from app.plan_service import (
+    claim_vip_grant_event,
     ensure_default_plans,
     get_effective_plan,
     get_plan,
@@ -74,6 +75,14 @@ class PlanServiceTests(unittest.IsolatedAsyncioTestCase):
             renewed = await grant_vip(session, 789, 30, 99)
             self.assertIsNone(renewed.expired_notified_at)
             self.assertEqual(await get_effective_plan(session, 789), "vip")
+
+    async def test_vip_grant_command_event_is_idempotent(self):
+        async with self.factory() as session:
+            claimed = await claim_vip_grant_event(session, 99, 99, 1234, 456)
+            self.assertTrue(claimed)
+            await grant_vip(session, 456, 30, 99)
+            duplicate = await claim_vip_grant_event(session, 99, 99, 1234, 456)
+            self.assertFalse(duplicate)
 
 
 if __name__ == "__main__":
