@@ -25,7 +25,7 @@ Username Scanner is intentionally excluded. It remains its own bot and repositor
 - Board Monitor's aiogram routers process updates through `Dispatcher.feed_update`; it does not poll Telegram or register a webhook.
 - Board Monitor's Telethon listener remains a persistent Python background process on a host with durable storage.
 - GitHub Actions runs the Public Link Scanner's temporary Telethon scan job.
-- Shared user/membership/Owner management is a target integration phase; the imported Board Monitor database and scanner KV state have not yet been merged.
+- Both modules use the same numeric Telegram user ID as the account identity, while their persistence remains separate by design: Board Monitor stores Basic/VIP membership and Owner settings in SQL; Public Link Scanner stores its independent rolling quota and active scan lease in Cloudflare Durable Objects. No cross-module database merge is planned for the initial release.
 
 ## Current implementation status
 
