@@ -23,7 +23,7 @@ Each user is limited to five scans in a rolling 60-minute window, with one activ
 - A single ordered consumer claims one update at a time using a temporary lease, dispatches it, then acknowledges it.
 - If the Python process stops before acknowledgement, the lease expires and the update becomes claimable again.
 - The queue is bounded to 5,000 pending updates. A full queue returns an error to Telegram so delivery can be retried instead of silently dropping an update.
-- After 20 failed claims, an update is moved to a dead-letter record to prevent one poison update blocking later work. Dead-letter records require operator review.
+- After 20 failed claims, an update is moved to a dead-letter record to prevent one poison update blocking later work. The record stores only update ID, attempt count, and move time; it deliberately does not retain the private message payload, so it cannot be replayed from dead-letter. Review counts and investigate failures; this is a potential lost update, not a zero-loss guarantee.
 - Delivery is **at least once**, not mathematically exactly once: a crash after a handler performs an external side effect but before acknowledgement can cause a retry. Handlers with non-idempotent external effects must be reviewed during staging.
 
 ## Required Worker variables/secrets
