@@ -1,0 +1,47 @@
+name: Validate scanner code
+on:
+  push:
+    branches:
+      - "fix/secure-browser-login"
+      - "main"
+  pull_request:
+    paths:
+      - "app/**"
+      - "cloudflare-worker/**"
+      - "requirements.txt"
+      - ".github/workflows/validate.yml"
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile Python modules
+        run: python -m compileall -q app
+      - name: Validate Cloudflare Worker syntax
+        run: node --check cloudflare-worker/src/index.js
+      - name: Verify QR dependencies and Telethon API
+        run: |
+          python - <<'PY'
+          import inspect
+          import qrcode
+          from telethon import TelegramClient
+          from telethon.tl.custom.qrlogin import QRLogin
+          assert callable(TelegramClient.qr_login)
+          assert "timeout" in inspect.signature(QRLogin.wait).parameters
+          assert "phone" in inspect.signature(TelegramClient.send_code_request).parameters
+          assert "phone_code_hash" in inspect.signature(TelegramClient.sign_in).parameters
+          from telethon.tl.functions.auth import ResendCodeRequest
+          assert "phone_code_hash" in inspect.signature(TelegramClient.sign_in).parameters
+          assert ResendCodeRequest is not None
+          qr = qrcode.QRCode(box_size=4, border=2)
+          qr.add_data("tg://login?token=validation")
+          qr.make(fit=True)
+          image = qr.make_image()
+          assert image.size[0] > 0 and image.size[1] > 0
+          print("QR and optional SMS OTP Telethon APIs verified")
+          PY
