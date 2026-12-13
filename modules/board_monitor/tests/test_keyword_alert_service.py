@@ -47,6 +47,15 @@ class KeywordAlertServiceTests(unittest.IsolatedAsyncioTestCase):
             second = await add_keyword_rule(session, 101, "wording")
         self.assertEqual(first.id, second.id)
 
+    async def test_readding_an_inactive_keyword_reactivates_it(self):
+        async with self.factory() as session:
+            rule = await add_keyword_rule(session, 101, "reactivate me")
+            rule.is_active = False
+            await session.commit()
+            restored = await add_keyword_rule(session, 101, "reactivate me")
+        self.assertEqual(restored.id, rule.id)
+        self.assertTrue(restored.is_active)
+
     async def test_keyword_can_be_deleted_by_its_owner(self):
         async with self.factory() as session:
             rule = await add_keyword_rule(session, 101, "remove me")
