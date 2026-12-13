@@ -142,7 +142,7 @@ async function isRequestStale(env, requestId) {
   }
   const created = Number(createdValue);
   // Once claimed, allow the runner time to publish its first heartbeat.
-  return Number.isFinite(created) && created > 0 && Date.now() - created > 40 * 60_000;
+  return Number.isFinite(created) && created > 0 && Date.now() - created > 3 * 60_000;
 }
 
 async function deleteUserMessage(env, chatId, messageId) {
