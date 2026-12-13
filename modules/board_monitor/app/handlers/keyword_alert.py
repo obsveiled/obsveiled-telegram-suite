@@ -25,6 +25,7 @@ from app.keyword_alert.service import (
     delete_keyword_rule,
 )
 from app.plan_service import get_effective_plan, get_plan
+from app.template_service import ensure_default_templates, render_message
 
 router = Router(name="keyword_alert")
 PUBLIC_LINK = re.compile(r"(?:https?://)?t\.me/([A-Za-z0-9_]+)(?:/[0-9]+)?")
@@ -98,11 +99,14 @@ async def receive_source_link(message: Message, state: FSMContext) -> None:
             KeywordSource.chat_id == chat_id,
         ))
         if existing is None and current_count >= plan.max_keyword_sources:
+            await ensure_default_templates(session)
+            limit_text = await render_message(session, "usage_limit", {
+                "PLAN": plan_name.upper(),
+                "CURRENT_COUNT": current_count,
+                "USAGE_LIMIT": plan.max_keyword_sources,
+            })
             await state.clear()
-            await message.answer(
-                f"⚠️ Kuota base channel paket {plan_name.upper()} penuh "
-                f"({current_count}/{plan.max_keyword_sources})."
-            )
+            await message.answer(limit_text, parse_mode="HTML")
             return
         identities = list((await session.scalars(select(MonitoringIdentity).where(
             MonitoringIdentity.is_active.is_(True),
@@ -182,8 +186,16 @@ async def choose_keyword_identity(callback: CallbackQuery, state: FSMContext) ->
             KeywordSource.chat_id == chat_id,
         ))
         if existing is None and current_count >= plan.max_keyword_sources:
+            await ensure_default_templates(session)
+            limit_text = await render_message(session, "usage_limit", {
+                "PLAN": plan_name.upper(),
+                "CURRENT_COUNT": current_count,
+                "USAGE_LIMIT": plan.max_keyword_sources,
+            })
             await state.clear()
-            await callback.answer("Kuota base channel sudah penuh.", show_alert=True)
+            if callback.message:
+                await callback.message.answer(limit_text, parse_mode="HTML")
+            await callback.answer()
             return
         source = await add_keyword_source(
             session, user.id, chat_id, title, identity.label, username
@@ -226,10 +238,13 @@ async def add_keyword(message: Message) -> None:
             KeywordRule.normalized_keyword == " ".join(keyword.split()).casefold(),
         ))
         if existing is None and current_count >= plan.max_keywords:
-            await message.answer(
-                f"⚠️ Kuota keyword paket {plan_name.upper()} penuh "
-                f"({current_count}/{plan.max_keywords})."
-            )
+            await ensure_default_templates(session)
+            limit_text = await render_message(session, "usage_limit", {
+                "PLAN": plan_name.upper(),
+                "CURRENT_COUNT": current_count,
+                "USAGE_LIMIT": plan.max_keywords,
+            })
+            await message.answer(limit_text, parse_mode="HTML")
             return
         try:
             rule = await add_keyword_rule(session, user.id, keyword)
