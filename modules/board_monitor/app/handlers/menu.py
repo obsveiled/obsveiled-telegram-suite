@@ -1,6 +1,8 @@
 """Unified suite home menu plus Board Monitor navigation."""
 from __future__ import annotations
 
+import html
+
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import (
@@ -146,10 +148,13 @@ async def show_account(callback: CallbackQuery) -> None:
     async with factory() as session:
         user = await session.get(TelegramUser, callback.from_user.id)
         plan = (await get_effective_plan(session, callback.from_user.id)).capitalize()
-    name = " ".join(part for part in (
+    name = html.escape(" ".join(part for part in (
         callback.from_user.first_name or "",
         callback.from_user.last_name or "",
-    ) if part)
+    ) if part) or "-")
+    username = html.escape(
+        f"@{callback.from_user.username}" if callback.from_user.username else "-"
+    )
     if callback.message is not None:
         await callback.message.answer(
             "<b>👤 Akun Saya</b>\n\n"
