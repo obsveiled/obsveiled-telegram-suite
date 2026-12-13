@@ -1,0 +1,24 @@
+# New Worker configuration for the integration repository.
+# Create a NEW KV namespace and replace the placeholder id before deployment.
+# Do not reuse the production Public Link Scanner namespace during migration.
+name = "obsveiled-telegram-suite"
+main = "modules/public_link_scanner/cloudflare-worker/src/index.js"
+compatibility_date = "2026-12-13"
+workers_dev = true
+keep_vars = false
+
+[[kv_namespaces]]
+binding = "SCAN_STATE"
+id = "REPLACE_WITH_NEW_SCAN_STATE_KV_NAMESPACE_ID"
+
+[[durable_objects.bindings]]
+name = "LOGIN_STATE"
+class_name = "LoginState"
+
+[[durable_objects.bindings]]
+name = "USER_STATE"
+class_name = "UserState"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LoginState", "UserState"]
