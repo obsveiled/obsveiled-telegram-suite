@@ -18,7 +18,9 @@ class ApplicationImportTests(unittest.TestCase):
         import app.monitoring.worker  # noqa: F401
         import app.suite_runtime  # noqa: F401
         import app.webhook  # noqa: F401
-        from app.webhook import app as webhook_app
+        from app.webhook import app as webhook_app, build_dispatcher
+        dispatcher = build_dispatcher()
+        self.assertIsNotNone(dispatcher)
         from app.database import Base
         self.assertIn(
             "/internal/telegram/update",
