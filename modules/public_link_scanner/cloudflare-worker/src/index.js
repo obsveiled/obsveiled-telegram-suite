@@ -125,6 +125,22 @@ async function isRequestStale(env, requestId) {
   const stillQueued = await env.SCAN_STATE.get(`scan:${requestId}`);
   if (stillQueued) return false;
 
+  const ownerId = await env.SCAN_STATE.get(`owner:${requestId}`);
+  if (ownerId) {
+    try {
+      const leaseState = await userStateCall(env, ownerId, "/state");
+      const active = leaseState.active;
+      // The Durable Object lease is authoritative. It can remain healthy even
+      // if a KV heartbeat write was temporarily unavailable.
+      if (active?.request_id === requestId && active.expires_at > Date.now()) {
+        return false;
+      }
+      return true;
+    } catch (_) {
+      // Fall back to heartbeat metadata if the per-user Durable Object is down.
+    }
+  }
+
   const heartbeat = await env.SCAN_STATE.get(`heartbeat:${requestId}`);
   if (heartbeat) {
     const lastSeen = Number(heartbeat);
