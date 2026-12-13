@@ -1,1 +1,1 @@
-web: cd modules/board_monitor && python -m app.suite_runtime
+web: cd modules/board_monitor && exec python -m app.suite_runtime
