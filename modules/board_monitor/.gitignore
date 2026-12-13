@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.env
+*.session
+*.db
+.venv/
+
+# Runtime data and logs
+data/
+*.db-wal
+*.db-shm
+*.log
+
+# Session transfer key material and encrypted one-time payloads
+*.pem
+board_monitor_encrypted_transfer.txt
