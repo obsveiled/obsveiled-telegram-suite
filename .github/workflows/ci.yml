@@ -50,10 +50,10 @@ jobs:
           import tomllib
           from pathlib import Path
           config = tomllib.loads(Path("wrangler.toml").read_text())
-          assert config["name"] == "obsveiled-telegram-suite"
+          assert config["name"] == "obsveiled-suite-staging"
           assert Path(config["main"]).is_file()
           assert [item["binding"] for item in config["kv_namespaces"]] == ["SCAN_STATE"]
-          assert config["kv_namespaces"][0]["id"] == "REPLACE_WITH_NEW_SCAN_STATE_KV_NAMESPACE_ID"
+          assert config["kv_namespaces"][0]["id"] == "581fff9753c244aca3559211dcb6e75c"
           assert {item["name"] for item in config["durable_objects"]["bindings"]} == {"LOGIN_STATE", "USER_STATE", "BOARD_MONITOR_QUEUE"}
           assert config["migrations"][0]["new_sqlite_classes"] == ["LoginState", "UserState"]
           assert config["migrations"][1]["new_sqlite_classes"] == ["BoardMonitorQueue"]
