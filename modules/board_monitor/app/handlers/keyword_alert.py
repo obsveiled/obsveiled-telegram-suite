@@ -46,6 +46,9 @@ async def _get_user_plan(session, user_id: int):
 async def start_add_source(message: Message, state: FSMContext) -> None:
     if message.from_user is None:
         return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        return
     await state.clear()
     await state.set_state(AddKeywordSource.waiting_for_link)
     await message.answer(
@@ -59,6 +62,10 @@ async def start_add_source(message: Message, state: FSMContext) -> None:
 @router.message(AddKeywordSource.waiting_for_link)
 async def receive_source_link(message: Message, state: FSMContext) -> None:
     user = message.from_user
+    if message.chat.type != "private":
+        await state.clear()
+        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        return
     if user is None or not message.text:
         await message.answer("Kirim link sumber sebagai teks.")
         return
@@ -144,6 +151,10 @@ async def receive_source_link(message: Message, state: FSMContext) -> None:
 @router.callback_query(AddKeywordSource.waiting_for_identity, F.data.startswith("keyword_identity:"))
 async def choose_keyword_identity(callback: CallbackQuery, state: FSMContext) -> None:
     user = callback.from_user
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.", show_alert=True)
+        await state.clear()
+        return
     action = (callback.data or "").split(":", 1)[1]
     if action == "cancel":
         await state.clear()
@@ -219,6 +230,9 @@ async def add_keyword(message: Message) -> None:
     user = message.from_user
     if user is None:
         return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2:
         await message.answer("Format: <code>/keyword_add kata kunci</code>", parse_mode="HTML")
@@ -264,6 +278,9 @@ async def link_keyword(message: Message) -> None:
     parts = (message.text or "").split()
     if user is None:
         return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        return
     if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
         await message.answer(
             "Format: <code>/keyword_link ID_KEYWORD ID_SUMBER</code>\n"
@@ -284,6 +301,9 @@ async def link_keyword(message: Message) -> None:
 @router.message(Command("my_keywords"))
 async def list_keywords(message: Message) -> None:
     if message.from_user is None:
+        return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
         return
     factory = get_session_factory()
     async with factory() as session:
@@ -320,6 +340,9 @@ async def list_keywords(message: Message) -> None:
 @router.message(Command("my_keyword_sources"))
 async def list_sources(message: Message) -> None:
     if message.from_user is None:
+        return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
         return
     factory = get_session_factory()
     async with factory() as session:
@@ -361,6 +384,9 @@ async def list_sources(message: Message) -> None:
 async def toggle_keyword(message: Message) -> None:
     if message.from_user is None:
         return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        return
     parts = (message.text or "").split()
     if len(parts) != 3 or not parts[1].isdigit() or parts[2].lower() not in {"on", "off"}:
         await message.answer("Format: <code>/keyword_toggle ID_KEYWORD on|off</code>", parse_mode="HTML")
@@ -380,6 +406,9 @@ async def toggle_keyword(message: Message) -> None:
 @router.message(Command("keyword_source_toggle"))
 async def toggle_keyword_source(message: Message) -> None:
     if message.from_user is None:
+        return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
         return
     parts = (message.text or "").split()
     if len(parts) != 3 or not parts[1].isdigit() or parts[2].lower() not in {"on", "off"}:
@@ -422,6 +451,9 @@ async def toggle_keyword_source(message: Message) -> None:
 @router.message(Command("keyword_remove"))
 async def remove_keyword(message: Message) -> None:
     if message.from_user is None:
+        return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
         return
     parts = (message.text or "").split()
     if len(parts) != 2 or not parts[1].isdigit():
