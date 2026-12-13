@@ -507,3 +507,88 @@ test("cancel still clears a known request when the per-user Durable Object is un
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("a valid Durable Object lease prevents false stale cleanup during a KV heartbeat gap", async () => {
+  const requestId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const boardCalls = [];
+  let clearedLoginState = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target.startsWith("https://board.test/")) {
+      boardCalls.push(JSON.parse(options.body));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch target: ${target}`);
+  };
+
+  const env = {
+    TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
+    BOARD_MONITOR_WEBHOOK_URL: "https://board.test/internal/telegram/update",
+    BOARD_MONITOR_INTERNAL_SECRET: "board-secret",
+    SCAN_STATE: {
+      get: async (key) => {
+        if (key === "active:123") return requestId;
+        if (key === `owner:${requestId}`) return "123";
+        if (key === `request:${requestId}`) return "123";
+        if (key === `heartbeat:${requestId}`) return String(Date.now() - 120_000);
+        if (key === `created:${requestId}`) return String(Date.now() - 20 * 60_000);
+        return null;
+      },
+      delete: async () => {},
+    },
+    LOGIN_STATE: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async (url) => {
+          const path = new URL(url).pathname;
+          if (path === "/clear") clearedLoginState = true;
+          return new Response(JSON.stringify(
+            path === "/phase" ? { phase: "busy" } : { ok: true }
+          ), { status: 200 });
+        },
+      }),
+    },
+    USER_STATE: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async (url) => {
+          const path = new URL(url).pathname;
+          return new Response(JSON.stringify(
+            path === "/state"
+              ? { active: { request_id: requestId, expires_at: Date.now() + 60_000 } }
+              : { released: true }
+          ), { status: 200 });
+        },
+      }),
+    },
+  };
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://worker.test/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": "webhook-secret",
+        },
+        body: JSON.stringify({
+          update_id: 6,
+          message: {
+            message_id: 14,
+            chat: { id: 123, type: "private" },
+            from: { id: 123 },
+            text: "Still running while KV heartbeat is stale",
+          },
+        }),
+      }),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.equal(clearedLoginState, false);
+    assert.equal(boardCalls.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
