@@ -35,6 +35,7 @@ Username Scanner is intentionally excluded. It remains its own bot and repositor
 - [x] Private Board Monitor webhook adapter and persistent runtime entry point added.
 - [x] Unified `/start` menu added for Public Link Scanner, Board Monitor, account, and membership.
 - [x] Root GitHub Actions workflow dispatch and CI checks added.
+- [x] Python imports/tests and Worker syntax checks pass on Python 3.12 and 3.13.
 - [x] Isolated Wrangler config created with a placeholder KV namespace ID.
 - [ ] Verify latest CI after the most recent Worker routing changes.
 - [ ] Deploy and test the Board Monitor adapter on a persistent host with durable storage.
