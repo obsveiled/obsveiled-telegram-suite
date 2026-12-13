@@ -1,0 +1,43 @@
+name: Telegram account scan
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: One-time opaque request ID
+        required: true
+        type: string
+      login_mode:
+        description: Login method (qr or otp)
+        required: true
+        default: qr
+        type: choice
+        options:
+          - qr
+          - otp
+permissions:
+  contents: read
+concurrency:
+  group: telegram-public-link-scan-${{ inputs.request_id }}
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run temporary scan
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          WORKER_INTERNAL_URL: ${{ secrets.WORKER_INTERNAL_URL }}
+          WORKER_INTERNAL_SECRET: ${{ secrets.WORKER_INTERNAL_SECRET }}
+          LOGIN_INPUT_KEY: ${{ secrets.LOGIN_INPUT_KEY }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          LOGIN_MODE: ${{ inputs.login_mode }}
+        run: python -m app.scan_job
