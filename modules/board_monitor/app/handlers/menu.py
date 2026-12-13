@@ -12,7 +12,7 @@ from aiogram.types import (
     Message,
 )
 
-from app.database import TelegramUser, get_session_factory
+from app.database import get_session_factory
 from app.plan_service import get_effective_plan, get_plan
 from app.template_service import ensure_default_templates, render_message
 
