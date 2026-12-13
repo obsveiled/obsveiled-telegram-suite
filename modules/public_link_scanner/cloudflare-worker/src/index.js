@@ -528,6 +528,9 @@ async function processUpdate(update, env) {
   if (callback && String(callback.data || "").startsWith("scan_mode:")) {
     return processScannerUpdate(update, env);
   }
+  if (callback) {
+    return forwardToBoardMonitor(update, env);
+  }
 
   const message = update.message;
   const chat = message?.chat || callback?.message?.chat;
