@@ -95,8 +95,8 @@ async def _deliver_user_notification(
         try:
             await bot.send_message(owner_id, text, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
             delivered = True
-        except Exception:
-            logger.exception("DM notification failed (owner_id=%s)", owner_id)
+        except Exception as exc:
+            logger.error("DM notification failed (owner_id=%s): %s", owner_id, type(exc).__name__)
 
     destinations = list((await session.scalars(
         select(NotificationDestination).where(
@@ -120,10 +120,10 @@ async def _deliver_user_notification(
                 reply_markup=reply_markup,
             )
             delivered = True
-        except Exception:
-            logger.exception(
-                "Group/channel notification failed (owner_id=%s, destination_id=%s)",
-                owner_id, destination.id,
+        except Exception as exc:
+            logger.error(
+                "Group/channel notification failed (owner_id=%s, destination_id=%s): %s",
+                owner_id, destination.id, type(exc).__name__,
             )
     return delivered
 
