@@ -232,7 +232,20 @@ async function processScannerUpdate(update, env) {
   if (commandName === "/cancel" || commandName === "/clearall") {
     // Reconcile the KV request pointer with the atomic per-user reservation.
     // This also lets /clearall recover a lease whose KV pointer was lost.
-    const userState = await userStateCall(env, userId, "/state");
+    let userState = { active: null };
+    try {
+      userState = await userStateCall(env, userId, "/state");
+    } catch (_) {
+      // The KV pointer is enough to cancel a known request even if the
+      // per-user Durable Object is temporarily unavailable.
+      if (!activeRequest) {
+        await tg(env, "sendMessage", {
+          chat_id: chatId,
+          text: "Status proses belum dapat diperiksa. Coba /cancel atau /clearall lagi sebentar.",
+        });
+        return;
+      }
+    }
     const requestIds = new Set();
     if (activeRequest) requestIds.add(activeRequest);
     if (userState.active?.request_id) requestIds.add(userState.active.request_id);
