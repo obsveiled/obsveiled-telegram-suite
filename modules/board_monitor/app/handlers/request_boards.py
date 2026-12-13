@@ -208,7 +208,7 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
     await state.clear()
     if callback.message:
         await callback.message.answer(
-            confirmation + "\\n\\nWorker akan mengambil snapshot awal lalu memantau perubahan berikutnya.",
+            confirmation + "\n\nWorker akan mengambil snapshot awal lalu memantau perubahan berikutnya.",
             parse_mode="HTML",
         )
     await callback.answer("Board ditambahkan.")
