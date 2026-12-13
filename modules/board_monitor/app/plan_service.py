@@ -4,9 +4,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import PlanSetting, VIPSubscription
+from app.database import PlanSetting, VIPGrantEvent, VIPSubscription
 
 PLAN_DEFAULTS = {
     "basic": {
@@ -86,6 +87,34 @@ async def get_effective_plan(session: AsyncSession, user_id: int) -> str:
     if subscription.expires_at is None or _utc(subscription.expires_at) > datetime.now(timezone.utc):
         return "vip"
     return "basic"
+
+
+async def claim_vip_grant_event(
+    session: AsyncSession,
+    owner_id: int,
+    chat_id: int,
+    message_id: int,
+    target_user_id: int,
+) -> bool:
+    """Reserve a Telegram command idempotency key before applying a VIP grant."""
+    existing = await session.scalar(select(VIPGrantEvent.id).where(
+        VIPGrantEvent.chat_id == chat_id,
+        VIPGrantEvent.message_id == message_id,
+    ))
+    if existing is not None:
+        return False
+    session.add(VIPGrantEvent(
+        owner_id=owner_id,
+        chat_id=chat_id,
+        message_id=message_id,
+        target_user_id=target_user_id,
+    ))
+    try:
+        await session.flush()
+        return True
+    except IntegrityError:
+        await session.rollback()
+        return False
 
 
 async def grant_vip(
