@@ -20,6 +20,9 @@ async def add_destination(message: Message) -> None:
     parts = (message.text or "").split(maxsplit=1)
     if user is None:
         return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan tujuan notifikasi hanya dapat dikelola melalui chat pribadi bot.")
+        return
     if len(parts) != 2:
         await message.answer(
             "Format: <code>/destination_add @username_atau_chat_id</code>\n"
@@ -103,8 +106,13 @@ async def add_destination(message: Message) -> None:
 async def list_destinations(message: Message) -> None:
     if message.from_user is None:
         return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan tujuan notifikasi hanya dapat dikelola melalui chat pribadi bot.")
+        return
     factory = get_session_factory()
     async with factory() as session:
+        plan_name = await get_effective_plan(session, message.from_user.id)
+        plan = await get_plan(session, plan_name)
         items = list((await session.scalars(
             select(NotificationDestination).where(
                 NotificationDestination.owner_id == message.from_user.id
@@ -113,17 +121,32 @@ async def list_destinations(message: Message) -> None:
     if not items:
         await message.answer("Belum ada tujuan grup/channel. Tambahkan dengan /destination_add.")
         return
-    lines = [
-        f"• <code>{item.id}</code> — <b>{html.escape(item.chat_title)}</b> "
-        f"({item.destination_type}) · {'🟢 Aktif' if item.is_active else '⏸ Nonaktif'}"
-        for item in items
-    ]
+    lines = []
+    for item in items:
+        permitted = (
+            item.destination_type == "group" and plan.allow_groups
+        ) or (
+            item.destination_type == "channel" and plan.allow_channels
+        )
+        if not item.is_active:
+            status = "⏸ Nonaktif"
+        elif not permitted:
+            status = "⏸ Dibatasi paket"
+        else:
+            status = "🟢 Aktif"
+        lines.append(
+            f"• <code>{item.id}</code> — <b>{html.escape(item.chat_title)}</b> "
+            f"({item.destination_type}) · {status}"
+        )
     await message.answer("<b>Tujuan notifikasi</b>\n" + "\n".join(lines), parse_mode="HTML")
 
 
 @router.message(Command("destination_remove"))
 async def remove_destination(message: Message) -> None:
     if message.from_user is None:
+        return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan tujuan notifikasi hanya dapat dikelola melalui chat pribadi bot.")
         return
     parts = (message.text or "").split()
     if len(parts) != 2 or not parts[1].isdigit():
