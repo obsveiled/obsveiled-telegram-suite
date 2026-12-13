@@ -618,7 +618,7 @@ export default {
 
     if (
       request.method === "POST" &&
-      ["/internal/queue/claim", "/internal/queue/ack"].includes(url.pathname)
+      ["/internal/queue/claim", "/internal/queue/ack", "/internal/queue/dead", "/internal/queue/stats"].includes(url.pathname)
     ) {
       const supplied = request.headers.get("x-suite-queue-secret") || "";
       const expected = String(env.BOARD_MONITOR_QUEUE_SECRET || "");
@@ -627,7 +627,7 @@ export default {
       const queue = env.BOARD_MONITOR_QUEUE.get(
         env.BOARD_MONITOR_QUEUE.idFromName("board-monitor")
       );
-      const path = url.pathname.endsWith("/claim") ? "/claim" : "/ack";
+      const path = url.pathname.replace("/internal/queue", "");
       const response = await queue.fetch(`https://board-monitor-queue${path}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -983,6 +983,11 @@ export class BoardMonitorQueue {
             attempts: item.attempts,
             moved_at: now,
           });
+          const deadItems = await txn.list({ prefix: "dead:", limit: 1001 });
+          if (deadItems.size >= 1000) {
+            const oldest = deadItems.keys().next().value;
+            if (oldest) await txn.delete(oldest);
+          }
           await txn.delete(key);
           return { item: null, discarded: true };
         }
@@ -1005,6 +1010,19 @@ export class BoardMonitorQueue {
         };
       });
       return json(result);
+    }
+
+    if (url.pathname === "/dead") {
+      const deadItems = await this.ctx.storage.list({ prefix: "dead:", limit: 100 });
+      return json({
+        items: [...deadItems.entries()].map(([key, value]) => ({ key, ...value })),
+      });
+    }
+
+    if (url.pathname === "/stats") {
+      const pending = await this.ctx.storage.list({ prefix: "item:", limit: 5000 });
+      const dead = await this.ctx.storage.list({ prefix: "dead:", limit: 1000 });
+      return json({ pending: pending.size, dead_lettered: dead.size });
     }
 
     if (url.pathname === "/ack") {
