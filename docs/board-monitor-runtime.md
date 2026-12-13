@@ -67,7 +67,7 @@ Keep the `data/` directory persistent if using SQLite. Back up the database secu
 
 ## Queue delivery semantics
 
-The queue uses a lease and acknowledgement. If the Python process stops before acknowledgement, the item is retried after lease expiry. This is at-least-once delivery: if a handler completed an external side effect but the process stopped before ack, that side effect may be repeated. Review idempotency during staging.
+The queue uses a lease and acknowledgement. If the Python process stops before acknowledgement, the item is retried after lease expiry. This is at-least-once delivery: if a handler completed an external side effect but the process stopped before ack, that side effect may be repeated. After 20 failed claims, only dead-letter metadata is retained, not the original update payload; it cannot be replayed from that list. Review idempotency and dead-letter counts during staging.
 
 ## Important
 
