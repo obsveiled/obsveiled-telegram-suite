@@ -3,6 +3,7 @@ import unittest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.database import Base
+from app.plan_service import get_plan
 from app.keyword_alert.service import (
     add_keyword_rule,
     add_keyword_source,
@@ -19,6 +20,12 @@ class KeywordAlertServiceTests(unittest.IsolatedAsyncioTestCase):
         async with self.engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
         self.factory = async_sessionmaker(self.engine, expire_on_commit=False)
+        async with self.factory() as session:
+            plan = await get_plan(session, "basic")
+            plan.keyword_alert = True
+            plan.max_keyword_sources = 5
+            plan.max_keywords = 20
+            await session.commit()
 
     async def asyncTearDown(self):
         await self.engine.dispose()
@@ -39,6 +46,45 @@ class KeywordAlertServiceTests(unittest.IsolatedAsyncioTestCase):
             await add_keyword_source(session, 101, -1001, "WTB Base")
             await add_keyword_rule(session, 101, "wording")
             matches = await find_keyword_matches(session, -1001, "wording wanted")
+        self.assertEqual(matches, [])
+
+    async def test_plan_source_limit_suspends_sources_beyond_quota(self):
+        async with self.factory() as session:
+            plan = await get_plan(session, "basic")
+            plan.max_keyword_sources = 1
+            await session.commit()
+            first_source = await add_keyword_source(session, 101, -1001, "First")
+            second_source = await add_keyword_source(session, 101, -1002, "Second")
+            rule = await add_keyword_rule(session, 101, "wanted")
+            await attach_keyword_to_source(session, 101, rule.id, first_source.id)
+            await attach_keyword_to_source(session, 101, rule.id, second_source.id)
+            first_matches = await find_keyword_matches(session, -1001, "wanted")
+            second_matches = await find_keyword_matches(session, -1002, "wanted")
+        self.assertEqual(len(first_matches), 1)
+        self.assertEqual(second_matches, [])
+
+    async def test_plan_keyword_limit_suspends_rules_beyond_quota(self):
+        async with self.factory() as session:
+            plan = await get_plan(session, "basic")
+            plan.max_keywords = 1
+            await session.commit()
+            source = await add_keyword_source(session, 101, -1001, "WTB Base")
+            first_rule = await add_keyword_rule(session, 101, "first")
+            second_rule = await add_keyword_rule(session, 101, "second")
+            await attach_keyword_to_source(session, 101, first_rule.id, source.id)
+            await attach_keyword_to_source(session, 101, second_rule.id, source.id)
+            matches = await find_keyword_matches(session, -1001, "second")
+        self.assertEqual(matches, [])
+
+    async def test_disabled_keyword_alert_plan_sends_no_matches(self):
+        async with self.factory() as session:
+            plan = await get_plan(session, "basic")
+            plan.keyword_alert = False
+            await session.commit()
+            source = await add_keyword_source(session, 101, -1001, "WTB Base")
+            rule = await add_keyword_rule(session, 101, "wording")
+            await attach_keyword_to_source(session, 101, rule.id, source.id)
+            matches = await find_keyword_matches(session, -1001, "wording")
         self.assertEqual(matches, [])
 
     async def test_same_keyword_is_not_duplicated_for_owner(self):
