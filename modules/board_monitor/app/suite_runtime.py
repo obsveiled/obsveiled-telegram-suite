@@ -12,6 +12,8 @@ import os
 import uvicorn
 
 from app.database import close_database, init_database
+# Register the persistent FSM table before the first metadata.create_all call.
+import app.fsm_storage  # noqa: F401
 from app.monitoring.worker import run_worker
 
 logging.basicConfig(level=logging.INFO)
