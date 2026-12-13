@@ -14,7 +14,9 @@ The integrated bot has exactly one Telegram Bot API webhook: the Cloudflare Work
 
 Scanner-specific commands: `/scan`, `/clearall`, `/resend`, and `/id`. `/cancel` is routed to the scanner when a scan is active. Plain text is routed to the scanner only while its login phase expects a phone number, OTP, or 2FA input (including the brief startup phase); once scanning is busy, ordinary text can go to Board Monitor. QR selection callbacks beginning with `scan_mode:` are also handled by the scanner. Other callbacks and commands go to Board Monitor.
 
-Each user is limited to five scans in a rolling 60-minute window, with one active scan at a time. The initial reservation allows up to 60 minutes for GitHub Actions to claim a queued job; heartbeats then renew the lease and KV routing pointers. A queued workflow is not marked stale while its one-time dispatch key remains present.\n\nAll other updates are forwarded to `BOARD_MONITOR_WEBHOOK_URL` using the `x-suite-internal-secret` header.
+Each user is limited to five scans in a rolling 60-minute window, with one active scan at a time. The initial reservation allows up to 60 minutes for GitHub Actions to claim a queued job; heartbeats then renew the lease and KV routing pointers. A queued workflow is not marked stale while its one-time dispatch key remains present.
+
+All other updates are forwarded to `BOARD_MONITOR_WEBHOOK_URL` using the `x-suite-internal-secret` header.
 
 ## Required Worker variables/secrets
 
@@ -40,4 +42,5 @@ Each user is limited to five scans in a rolling 60-minute window, with one activ
 3. Keep `app.monitoring.worker` persistent and give it durable database/session storage.
 4. Do not share the old production Worker's KV or Durable Object namespaces with the new Worker.
 5. Keep the original Public Link Scanner deployment available for rollback until the new webhook passes staging tests.
-6. Configure the adapter URL to accept traffic only from the Cloudflare Worker where the hosting provider supports network restrictions; the internal secret remains mandatory regardless.\n7. Run Owner management and MTProto session-transfer commands only in private bot chats; the handlers enforce this.
+6. Configure the adapter URL to accept traffic only from the Cloudflare Worker where the hosting provider supports network restrictions; the internal secret remains mandatory regardless.
+7. Run Owner management and MTProto session-transfer commands only in private bot chats; the handlers enforce this.
