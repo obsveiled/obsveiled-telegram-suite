@@ -74,18 +74,6 @@ async def open_plan_manager(message: Message, state: FSMContext) -> None:
     if message.chat.type != "private":
         await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
         return
-    if message.chat.type != "private":
-        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
-        return
-    if message.chat.type != "private":
-        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
-        return
-    if message.chat.type != "private":
-        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
-        return
-    if message.chat.type != "private":
-        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
-        return
     await state.clear()
     await message.answer(
         "<b>Pengaturan Paket</b>\nPilih paket yang ingin kamu atur. "
@@ -167,6 +155,10 @@ async def receive_plan_value(message: Message, state: FSMContext) -> None:
     if not _is_owner(message.from_user.id if message.from_user else None):
         await state.clear()
         return
+    if message.chat.type != "private":
+        await state.clear()
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
+        return
     if not message.text:
         await message.answer("Kirim nilai sebagai teks.")
         return
@@ -202,6 +194,9 @@ async def receive_plan_value(message: Message, state: FSMContext) -> None:
 @router.message(Command("owner_vip"))
 async def owner_grant_vip(message: Message) -> None:
     if not _is_owner(message.from_user.id if message.from_user else None):
+        return
+    if message.chat.type != "private":
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
         return
     parts = (message.text or "").split()
     if len(parts) != 3 or not parts[1].isdigit() or not (parts[2].isdigit() or parts[2].lower() == "permanent"):
@@ -257,6 +252,9 @@ async def owner_grant_vip(message: Message) -> None:
 async def owner_revoke_vip(message: Message) -> None:
     if not _is_owner(message.from_user.id if message.from_user else None):
         return
+    if message.chat.type != "private":
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
+        return
     parts = (message.text or "").split()
     if len(parts) != 2 or not parts[1].isdigit():
         await message.answer("Format: <code>/owner_unvip ID_TELEGRAM</code>", parse_mode="HTML")
@@ -272,6 +270,9 @@ async def owner_revoke_vip(message: Message) -> None:
 @router.message(Command("owner_vips"))
 async def owner_list_vips(message: Message) -> None:
     if not _is_owner(message.from_user.id if message.from_user else None):
+        return
+    if message.chat.type != "private":
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
         return
     factory = get_session_factory()
     async with factory() as session:
