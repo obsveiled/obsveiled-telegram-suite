@@ -453,15 +453,26 @@ async def run_worker(manage_database: bool = True) -> None:
             # Detect disconnected clients and retry with a backoff.
             for identity_id, task in list(run_tasks.items()):
                 if task.done():
+                    retry_delay = 30
                     try:
                         task.result()
                         logger.warning("Monitoring identity id=%s disconnected.", identity_id)
                     except asyncio.CancelledError:
                         pass
-                    except Exception:
-                        logger.exception("Monitoring identity id=%s stopped unexpectedly.", identity_id)
+                    except FloodWaitError as exc:
+                        retry_delay = max(30, exc.seconds)
+                        logger.warning(
+                            "FloodWait after disconnect for identity id=%s; retrying after %s seconds.",
+                            identity_id, exc.seconds,
+                        )
+                    except Exception as exc:
+                        retry_delay = 60
+                        logger.error(
+                            "Monitoring identity id=%s stopped unexpectedly: %s",
+                            identity_id, type(exc).__name__,
+                        )
                     await stop_identity(identity_id)
-                    retry_after[identity_id] = loop.time() + 30
+                    retry_after[identity_id] = loop.time() + retry_delay
 
             # Connect identities added while the worker is already running.
             for identity_id, label, owner_id in identity_data:
