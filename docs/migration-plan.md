@@ -48,8 +48,8 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 ## Phase 4 — Staging and verification
 
 - [x] Add automated CI for Python imports/tests and Worker JavaScript syntax.
-- [x] Confirm CI passed after the latest security and runtime changes: Queue-architecture CI is pending; update test counts only after the new run completes.
-- [ ] Test Worker queue-secret enforcement, deduplication, lease expiry, and retry in CI after the queue implementation.
+- [x] Confirm queue-architecture CI passed on Python 3.12 and 3.13: 58 Board Monitor tests, 5 scanner Python tests, and 17 Worker JavaScript tests (80 distinct cases; four jobs green).
+- [x] Test Worker queue-secret enforcement, deduplication, lease expiry, retry, bounded dead-letter metadata, and acknowledgement behavior in CI.
 - [ ] Test QR and OTP login, 2FA, cancellation, /clearall, and scan results.
 - [x] Test Board Monitor parsing with the fixed 👤 separator, archive deduplication, Basic/VIP quotas, and group/channel delivery permissions.
 - [x] Add bounded FloodWait wait/retry tests for Public Link Scanner and keep Board Monitor connection/seed retries bounded.
