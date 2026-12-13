@@ -18,6 +18,11 @@ class ApplicationImportTests(unittest.TestCase):
         import app.monitoring.worker  # noqa: F401
         import app.webhook  # noqa: F401
         import app.suite_runtime  # noqa: F401
+        from app.webhook import app as webhook_app
+        self.assertIn(
+            "/internal/telegram/update",
+            {route.path for route in webhook_app.routes},
+        )
 
 
 if __name__ == "__main__":
