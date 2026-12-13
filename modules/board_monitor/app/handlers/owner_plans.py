@@ -83,6 +83,9 @@ async def open_plan_manager(message: Message, state: FSMContext) -> None:
     if message.chat.type != "private":
         await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
         return
+    if message.chat.type != "private":
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
+        return
     await state.clear()
     await message.answer(
         "<b>Pengaturan Paket</b>\nPilih paket yang ingin kamu atur. "
