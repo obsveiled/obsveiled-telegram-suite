@@ -142,7 +142,7 @@ async function isRequestStale(env, requestId) {
   }
   const created = Number(createdValue);
   // Once claimed, allow the runner time to publish its first heartbeat.
-  return Number.isFinite(created) && created > 0 && Date.now() - created > 15 * 60_000;
+  return Number.isFinite(created) && created > 0 && Date.now() - created > 40 * 60_000;
 }
 
 async function deleteUserMessage(env, chatId, messageId) {
@@ -814,10 +814,10 @@ export class UserState {
         }
         recentScans.push(now);
         await txn.put("quota", recentScans);
-        await txn.put("active", { request_id: requestId, expires_at: now + 20 * 60_000 });
+        await txn.put("active", { request_id: requestId, expires_at: now + 60 * 60_000 });
         return { accepted: true, count: recentScans.length };
       });
-      if (result.accepted) await this.ctx.storage.setAlarm(now + 20 * 60_000);
+      if (result.accepted) await this.ctx.storage.setAlarm(now + 60 * 60_000);
       return json(result);
     }
 
