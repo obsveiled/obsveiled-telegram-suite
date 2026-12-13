@@ -31,6 +31,16 @@ It does **not** start aiogram polling and does **not** register or delete the Te
 
 Conversation form state (aiogram FSM) is stored in the SQL database, so an ordinary service restart does not erase an in-progress multi-step setup. This depends on the database itself being on durable storage and available after restart.
 
+## Plan enforcement
+
+Plan features and quotas are enforced both when users configure items and when the monitoring worker processes events. A plan downgrade or Owner limit change therefore affects existing records, not only new additions.
+
+- Basic defaults to 3 monitored Request Boards; VIP defaults to 15.
+- If the Request Board feature is disabled or a user has more active boards than the current limit, only the oldest active board IDs within the limit are monitored. Other records remain saved and appear as paused in `/my_boards`.
+- Keyword Alert matching requires the feature to be enabled and is limited to the first configured keyword rules and active sources by record ID. Paused rules/sources remain saved; deleting a keyword frees a keyword slot, while deactivating a source frees a source slot.
+- Group/channel delivery is checked against the current plan at send time. Basic defaults disallow both; VIP defaults allow both. Existing destinations that are no longer permitted remain listed as plan-restricted and are not sent to.
+- Owner can change these defaults and limits through the private Owner plan controls.
+
 ## Required environment
 
 Copy the names from `.env.example` into the host's secret/environment settings. In addition to existing Board Monitor values, configure:
