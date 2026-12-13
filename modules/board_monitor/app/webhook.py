@@ -131,7 +131,9 @@ async def receive_update(
         await dispatcher.feed_update(bot, update)
     except HTTPException:
         raise
-    except Exception:
-        logger.exception("Board Monitor update processing failed")
+    except Exception as exc:
+        # Avoid logging raw update payloads, encrypted transfer envelopes, or
+        # request details that may contain user-provided sensitive content.
+        logger.error("Board Monitor update processing failed: %s", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Update processing failed") from None
     return {"ok": True}
