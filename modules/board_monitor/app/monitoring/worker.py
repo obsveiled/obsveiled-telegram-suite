@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import json
 from datetime import datetime, timezone
@@ -20,6 +21,7 @@ from app.database import (
     MonitoringIdentity,
     NotificationDestination,
     RequestBoard,
+    TelegramUser,
     WorkerHeartbeat,
     get_session_factory,
     init_database,
@@ -142,6 +144,40 @@ async def _message_url(event) -> str | None:
     return f"https://t.me/c/{internal_id}/{event.message.id}"
 
 
+async def _user_template_context(
+    session,
+    owner_id: int,
+    event_time: datetime,
+    plan_name: str,
+) -> dict[str, object]:
+    """Build safe, real Telegram profile/time placeholders for notifications."""
+    user = await session.get(TelegramUser, owner_id)
+    first_name = user.first_name if user else ""
+    last_name = user.last_name if user else ""
+    full_name = " ".join(part for part in (first_name, last_name) if part).strip()
+    mention_label = full_name or (
+        f"@{user.username}" if user and user.username else str(owner_id)
+    )
+    if event_time.tzinfo is None:
+        event_time = event_time.replace(tzinfo=timezone.utc)
+    local_time = event_time.astimezone(ZoneInfo(get_settings().timezone))
+    mention = f'<a href="tg://user?id={owner_id}">{html.escape(mention_label)}</a>'
+    return {
+        "ID": owner_id,
+        "NAME": first_name,
+        "SURNAME": last_name,
+        "NAMESURNAME": full_name or mention_label,
+        "USERNAME": user.username if user and user.username else "",
+        "LANG": user.language_code if user and user.language_code else "",
+        "DATE": local_time.strftime("%d-%m-%Y"),
+        "TIME": local_time.strftime("%H:%M:%S"),
+        "WEEKDAY": local_time.strftime("%A"),
+        "MENTION": mention,
+        "GROUPNAME": "",
+        "PLAN": plan_name.capitalize(),
+    }
+
+
 async def _allowed_request_board_ids(session) -> set[int]:
     """Return boards within each owner's current feature and active-board quota."""
     active_boards = list((await session.scalars(
@@ -205,25 +241,17 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                 await ensure_default_templates(session)
                 for entry in result.new_entries:
                     plan_name = await get_effective_plan(session, board.owner_id)
-                    text = await render_message(session, "board_new_request", {
-                        "ID": board.owner_id,
-                        "NAME": "",
-                        "SURNAME": "",
-                        "NAMESURNAME": "pengguna",
-                        "USERNAME": "",
-                        "LANG": "",
-                        "DATE": "",
-                        "TIME": "",
-                        "WEEKDAY": "",
-                        "GROUPNAME": board.source_name,
-                        "PLAN": plan_name.capitalize(),
+                    event_time = event.message.edit_date or datetime.now(timezone.utc)
+                    context = await _user_template_context(
+                        session, board.owner_id, event_time, plan_name
+                    )
+                    context.update({
+                        "GROUPNAME": board.source_name or "",
                         "BOARD_NAME": board.source_name or str(board.message_id),
                         "REQUEST_TEXT": entry[:2400],
-                        "EVENT_TIME": _format_time(
-                            event.message.edit_date or datetime.now(timezone.utc),
-                            get_settings().timezone,
-                        ),
+                        "EVENT_TIME": _format_time(event_time, get_settings().timezone),
                     })
+                    text = await render_message(session, "board_new_request", context)
                     await _deliver_user_notification(
                         bot, session, board.owner_id, text, "request_board"
                     )
@@ -313,23 +341,17 @@ async def _handle_new_message(bot: Bot, identity_label: str, event) -> None:
             if not claimed:
                 continue
             try:
-                text = await render_message(session, "keyword_alert", {
-                    "ID": match.owner_id,
-                    "NAME": "",
-                    "SURNAME": "",
-                    "NAMESURNAME": "pengguna",
-                    "USERNAME": "",
-                    "LANG": "",
-                    "DATE": "",
-                    "TIME": "",
-                    "WEEKDAY": "",
+                context = await _user_template_context(
+                    session, match.owner_id, event.message.date, plan_name
+                )
+                context.update({
                     "GROUPNAME": match.source_title,
-                    "PLAN": plan_name.capitalize(),
                     "KEYWORD": match.keyword,
                     "SOURCE_NAME": match.source_title,
                     "MESSAGE_TIME": message_time,
                     "MESSAGE_TEXT": message_text[:2400],
                 })
+                text = await render_message(session, "keyword_alert", context)
                 delivered = await _deliver_user_notification(
                     bot, session, match.owner_id, text, "keyword_alert", keyboard
                 )
