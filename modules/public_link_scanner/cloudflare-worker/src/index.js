@@ -533,21 +533,22 @@ async function processScannerUpdate(update, env) {
 
 
 async function forwardToBoardMonitor(update, env) {
-  const endpoint = String(env.BOARD_MONITOR_WEBHOOK_URL || "").trim();
-  const secret = String(env.BOARD_MONITOR_INTERNAL_SECRET || "");
-  if (!endpoint || !secret) {
-    throw new Error("Board Monitor adapter is not configured");
+  if (!env.BOARD_MONITOR_QUEUE) {
+    throw new Error("Board Monitor queue is not configured");
   }
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-suite-internal-secret": secret,
-    },
-    body: JSON.stringify(update),
-  });
+  const response = await env.BOARD_MONITOR_QUEUE
+    .get(env.BOARD_MONITOR_QUEUE.idFromName("board-monitor"))
+    .fetch("https://board-monitor-queue/enqueue", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ update }),
+    });
   if (!response.ok) {
-    throw new Error(`Board Monitor adapter returned ${response.status}`);
+    throw new Error(`Board Monitor queue returned ${response.status}`);
+  }
+  const result = await response.json();
+  if (!result.queued && !result.duplicate) {
+    throw new Error("Board Monitor update was not queued");
   }
 }
 
@@ -613,6 +614,29 @@ export default {
       } catch (_) {
         return json({ ok: false, error: "update_failed" }, 500);
       }
+    }
+
+    if (
+      request.method === "POST" &&
+      ["/internal/queue/claim", "/internal/queue/ack"].includes(url.pathname)
+    ) {
+      const supplied = request.headers.get("x-suite-queue-secret") || "";
+      const expected = String(env.BOARD_MONITOR_QUEUE_SECRET || "");
+      if (!expected || supplied !== expected) return new Response("Forbidden", { status: 403 });
+      const body = await request.json();
+      const queue = env.BOARD_MONITOR_QUEUE.get(
+        env.BOARD_MONITOR_QUEUE.idFromName("board-monitor")
+      );
+      const path = url.pathname.endsWith("/claim") ? "/claim" : "/ack";
+      const response = await queue.fetch(`https://board-monitor-queue${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return new Response(await response.text(), {
+        status: response.status,
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      });
     }
 
     if (request.method === "POST" && url.pathname === "/internal/claim") {
@@ -897,3 +921,109 @@ export class UserState {
   }
 }
 
+
+
+export class BoardMonitorQueue {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    if (url.pathname === "/enqueue") {
+      const update = body.update;
+      const updateId = update?.update_id;
+      if (!Number.isSafeInteger(updateId) || !update || typeof update !== "object") {
+        return json({ error: "invalid_telegram_update" }, 400);
+      }
+      const result = await this.ctx.storage.transaction(async (txn) => {
+        const recent = (await txn.get("recent_update_ids")) || [];
+        if (recent.includes(updateId)) return { queued: false, duplicate: true };
+        const pending = await txn.list({ prefix: "item:", limit: 5000 });
+        if (pending.size >= 5000) return { queued: false, duplicate: false, full: true };
+        const sequence = Number(await txn.get("next_sequence")) || 1;
+        const key = `item:${String(sequence).padStart(16, "0")}`;
+        await txn.put(key, {
+          update_id: updateId,
+          update,
+          attempts: 0,
+          lease_until: 0,
+          lease_token: null,
+        });
+        const nextRecent = [...recent, updateId].slice(-10000);
+        await txn.put("recent_update_ids", nextRecent);
+        await txn.put("next_sequence", sequence + 1);
+        return { queued: true, duplicate: false, key };
+      });
+      if (result.full) return json({ error: "queue_full" }, 503);
+      return json(result, result.queued || result.duplicate ? 200 : 409);
+    }
+
+    if (url.pathname === "/claim") {
+      const leaseSeconds = Math.max(30, Math.min(600, Number(body.lease_seconds) || 300));
+      const now = Date.now();
+      const result = await this.ctx.storage.transaction(async (txn) => {
+        const items = await txn.list({ prefix: "item:", limit: 1 });
+        const first = items.entries().next();
+        if (first.done) return { item: null };
+        const [key, item] = first.value;
+        if (item.lease_until > now) return { item: null };
+        if (item.attempts >= 20) {
+          await txn.put(`dead:${key}`, {
+            update_id: item.update_id,
+            attempts: item.attempts,
+            moved_at: now,
+          });
+          await txn.delete(key);
+          return { item: null, discarded: true };
+        }
+        const leaseToken = crypto.randomUUID();
+        const claimed = {
+          ...item,
+          attempts: item.attempts + 1,
+          lease_until: now + leaseSeconds * 1000,
+          lease_token: leaseToken,
+        };
+        await txn.put(key, claimed);
+        return {
+          item: {
+            key,
+            update_id: claimed.update_id,
+            update: claimed.update,
+            lease_token: leaseToken,
+            attempts: claimed.attempts,
+          },
+        };
+      });
+      return json(result);
+    }
+
+    if (url.pathname === "/ack") {
+      const key = String(body.key || "");
+      const leaseToken = String(body.lease_token || "");
+      if (!/^item:\\d{16}$/.test(key) || !leaseToken) {
+        return json({ error: "invalid_ack" }, 400);
+      }
+      const acked = await this.ctx.storage.transaction(async (txn) => {
+        const item = await txn.get(key);
+        if (!item || item.lease_token !== leaseToken || item.lease_until <= Date.now()) {
+          return false;
+        }
+        await txn.delete(key);
+        return true;
+      });
+      return json({ acked }, acked ? 200 : 409);
+    }
+
+    return new Response("Not Found", { status: 404 });
+  }
+}
