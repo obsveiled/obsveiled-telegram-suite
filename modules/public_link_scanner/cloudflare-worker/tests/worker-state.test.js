@@ -30,6 +30,26 @@ function makeContext() {
   return { storage, ctx: { storage } };
 }
 
+test("scanner internal endpoints reject missing or incorrect internal secrets", async () => {
+  const env = {
+    INTERNAL_SECRET: "scanner-internal-secret",
+    SCAN_STATE: { get: async () => null, put: async () => {}, delete: async () => {} },
+  };
+  for (const secret of [null, "wrong-secret"]) {
+    const headers = { "content-type": "application/json" };
+    if (secret !== null) headers["x-internal-secret"] = secret;
+    const response = await worker.fetch(
+      new Request("https://worker.test/internal/phase", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ request_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", phase: "phone" }),
+      }),
+      env,
+    );
+    assert.equal(response.status, 403);
+  }
+});
+
 test("webhook rejects requests without the configured Telegram secret", async () => {
   const response = await worker.fetch(
     new Request("https://worker.test/telegram/webhook", {
