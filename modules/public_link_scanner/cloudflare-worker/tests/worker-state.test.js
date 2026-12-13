@@ -109,6 +109,8 @@ test("UserState enforces one active scan and releases only its matching request"
   assert.deepEqual(await (await reserve("11111111-1111-4111-8111-111111111111")).json(), {
     accepted: true, count: 1,
   });
+  const initialLease = await storage.get("active");
+  assert.ok(initialLease.expires_at - Date.now() > 59 * 60_000);
   assert.deepEqual(await (await reserve("22222222-2222-4222-8222-222222222222")).json(), {
     accepted: false, reason: "active",
   });
