@@ -12,6 +12,9 @@ permissions:
 jobs:
   public-link-scanner:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
     defaults:
       run:
         working-directory: modules/public_link_scanner
@@ -19,13 +22,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
       - run: python -m pip install -r requirements.txt
       - run: python -m compileall -q app
       - run: node --check cloudflare-worker/src/index.js
 
   board-monitor:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
     defaults:
       run:
         working-directory: modules/board_monitor
