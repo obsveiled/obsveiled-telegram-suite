@@ -9,7 +9,7 @@ keep_vars = true # Preserve dashboard-configured variables during staging deploy
 
 [[kv_namespaces]]
 binding = "SCAN_STATE"
-id = "REPLACE_WITH_NEW_SCAN_STATE_KV_NAMESPACE_ID"
+id = "581fff9753c244aca3559211dcb6e75c"
 
 [[durable_objects.bindings]]
 name = "LOGIN_STATE"
