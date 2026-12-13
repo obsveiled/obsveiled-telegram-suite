@@ -13,6 +13,8 @@ import os
 from contextlib import asynccontextmanager
 
 from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
 from aiogram.types import Update
 from fastapi import FastAPI, Header, HTTPException, Request
 
@@ -75,7 +77,10 @@ async def lifespan(_: FastAPI):
         await ensure_default_templates(session)
         await ensure_default_plans(session)
 
-    bot = Bot(token=settings.bot_token)
+    bot = Bot(
+        token=settings.bot_token,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
     dispatcher = build_dispatcher()
     background_tasks = [
         asyncio.create_task(vip_expiry_notifier(bot), name="vip-expiry-notifier"),
