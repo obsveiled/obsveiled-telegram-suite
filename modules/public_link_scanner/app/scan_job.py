@@ -357,9 +357,8 @@ async def wait_for_phone_login(client, chat_id):
         # Keep one Telegram authorization request and its phone_code_hash alive
         # for this whole login. Do not force SMS: Telegram chooses the delivery
         # method, and Telethon's force_sms option is deprecated.
-        sent_code = await telegram_call(
-            "send_code_request",
-            client.send_code_request(phone),
+        sent_code = await telegram_call_with_floodwait(
+            chat_id, "send_code_request", lambda: client.send_code_request(phone)
         )
         resend_count = 0
         resend_after = time.monotonic() + max(0, int(sent_code.timeout or 0))
@@ -413,9 +412,10 @@ async def wait_for_phone_login(client, chat_id):
                     )
                 resend_count += 1
                 try:
-                    sent_code = await telegram_call(
+                    sent_code = await telegram_call_with_floodwait(
+                        chat_id,
                         "resend_code",
-                        client(functions.auth.ResendCodeRequest(phone, sent_code.phone_code_hash)),
+                        lambda: client(functions.auth.ResendCodeRequest(phone, sent_code.phone_code_hash)),
                     )
                 except PhoneCodeExpiredError:
                     raise UserFacingError(
@@ -437,9 +437,10 @@ async def wait_for_phone_login(client, chat_id):
                 continue
 
             try:
-                await telegram_call(
+                await telegram_call_with_floodwait(
+                    chat_id,
                     "sign_in_otp",
-                    client.sign_in(
+                    lambda: client.sign_in(
                         phone=phone,
                         code=code,
                         phone_code_hash=sent_code.phone_code_hash,
@@ -468,7 +469,9 @@ async def wait_for_phone_login(client, chat_id):
 
 
 async def wait_for_qr_login(client, chat_id):
-    qr_login = await client.qr_login()
+    qr_login = await telegram_call_with_floodwait(
+        chat_id, "qr_login", lambda: client.qr_login()
+    )
     for attempt in range(6):
         # Keep the request busy: /cancel is still routed explicitly, while
         # arbitrary chat text must not be mistaken for a phone-number input.
@@ -489,7 +492,9 @@ async def wait_for_qr_login(client, chat_id):
         )
 
         waiter = asyncio.create_task(
-            telegram_call("qr_login_wait", qr_login.wait(timeout=30))
+            telegram_call_with_floodwait(
+                chat_id, "qr_login_wait", lambda: qr_login.wait(timeout=30)
+            )
         )
         try:
             while not waiter.done():
@@ -591,9 +596,8 @@ async def scan_account(chat_id):
                 "2fa",
             )
             try:
-                await telegram_call(
-                    "sign_in_2fa",
-                    client.sign_in(password=password),
+                await telegram_call_with_floodwait(
+                    chat_id, "sign_in_2fa", lambda: client.sign_in(password=password)
                 )
             finally:
                 del password
