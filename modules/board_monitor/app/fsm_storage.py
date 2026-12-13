@@ -45,6 +45,8 @@ class PersistentFSMStorage(BaseStorage):
             if record is None:
                 record = FSMRecord(key=_serialize_key(key), state=value, data_json="{}")
                 session.add(record)
+            elif value is None and not record.data_json.strip():
+                await session.delete(record)
             else:
                 record.state = value
             await session.commit()
@@ -63,6 +65,8 @@ class PersistentFSMStorage(BaseStorage):
             if record is None:
                 record = FSMRecord(key=_serialize_key(key), state=None, data_json=encoded)
                 session.add(record)
+            elif not data and record.state is None:
+                await session.delete(record)
             else:
                 record.data_json = encoded
             await session.commit()
