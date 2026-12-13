@@ -46,14 +46,16 @@ async def monitor_supervisor(stop_event: asyncio.Event) -> None:
 
 async def main() -> None:
     await init_database()
-    await start_board_monitor()
-    stop_event = asyncio.Event()
     try:
-        async with asyncio.TaskGroup() as group:
-            group.create_task(run_queue_consumer(stop_event), name="board-update-queue")
-            group.create_task(monitor_supervisor(stop_event), name="board-monitor-supervisor")
+        await start_board_monitor()
+        stop_event = asyncio.Event()
+        try:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(run_queue_consumer(stop_event), name="board-update-queue")
+                group.create_task(monitor_supervisor(stop_event), name="board-monitor-supervisor")
+        finally:
+            stop_event.set()
     finally:
-        stop_event.set()
         await stop_board_monitor()
         await close_database()
 
