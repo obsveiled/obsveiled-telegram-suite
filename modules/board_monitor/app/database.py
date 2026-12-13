@@ -90,6 +90,24 @@ class VIPSubscription(Base):
     )
 
 
+class VIPGrantEvent(Base):
+    """Idempotency record for one Owner /owner_vip Telegram message."""
+
+    __tablename__ = "vip_grant_events"
+    __table_args__ = (
+        UniqueConstraint("chat_id", "message_id", name="uq_vip_grant_telegram_message"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    target_user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+
 class RequestBoard(Base):
     """One user's monitored MasterPoll message and its latest observed snapshot."""
 
