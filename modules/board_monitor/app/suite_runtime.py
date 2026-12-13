@@ -53,8 +53,11 @@ async def monitor_supervisor(stop_event: asyncio.Event) -> None:
             monitor_task.result()
         except asyncio.CancelledError:
             raise
-        except Exception:
-            logging.exception("MTProto monitor stopped; retrying in 30 seconds.")
+        except Exception as exc:
+            logging.error(
+                "MTProto monitor stopped (%s); retrying in 30 seconds.",
+                type(exc).__name__,
+            )
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=30)
         except asyncio.TimeoutError:
