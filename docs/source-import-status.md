@@ -14,6 +14,7 @@ Imported under `modules/public_link_scanner`:
 Intentionally not imported:
 - the old production deployment workflow
 - the old `wrangler.toml`, because it contains production account and KV identifiers
+- the legacy `render.yaml`, to avoid accidentally deploying the old standalone webhook application
 
 A new root-level `wrangler.toml` uses a new Worker name and placeholder KV namespace ID. Create a new KV namespace and configure secrets before any deployment.
 
