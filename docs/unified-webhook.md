@@ -12,7 +12,7 @@ The integrated bot has exactly one Telegram Bot API webhook: the Cloudflare Work
 
 ## Worker routing
 
-Scanner-specific commands: `/scan`, `/cancel`, `/clearall`, `/resend`, and `/id`. Any private message while a scanner request is active is routed to the scanner to receive phone, OTP, or 2FA input. QR selection callbacks beginning with `scan_mode:` are also handled by the scanner.
+Scanner-specific commands: `/scan`, `/clearall`, `/resend`, and `/id`. `/cancel` is routed to the scanner when a scan is active. Plain text is routed to the scanner only while its login phase expects a phone number, OTP, or 2FA input (including the brief startup phase); once scanning is busy, ordinary text can go to Board Monitor. QR selection callbacks beginning with `scan_mode:` are also handled by the scanner. Other callbacks and commands go to Board Monitor.
 
 All other updates are forwarded to `BOARD_MONITOR_WEBHOOK_URL` using the `x-suite-internal-secret` header.
 
