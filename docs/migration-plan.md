@@ -48,7 +48,7 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 ## Phase 4 — Staging and verification
 
 - [x] Add automated CI for Python imports/tests and Worker JavaScript syntax.
-- [x] Confirm CI passed after the latest security and runtime changes: 52 Board Monitor tests, 5 scanner Python tests, and 11 Worker JavaScript tests on Python 3.12/3.13.
+- [x] Confirm CI passed after the latest security and runtime changes: 53 Board Monitor tests, 5 scanner Python tests, and 11 Worker JavaScript tests on Python 3.12/3.13.
 - [x] Test Telegram webhook-secret rejection and Board Monitor internal-secret enforcement.
 - [ ] Test QR and OTP login, 2FA, cancellation, /clearall, and scan results.
 - [x] Test Board Monitor parsing with the fixed 👤 separator, archive deduplication, Basic/VIP quotas, and group/channel delivery permissions.
