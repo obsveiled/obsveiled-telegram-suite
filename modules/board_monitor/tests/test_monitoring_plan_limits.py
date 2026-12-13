@@ -1,9 +1,10 @@
 import unittest
+from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.database import Base, RequestBoard
-from app.monitoring.worker import _allowed_request_board_ids
+from app.database import Base, RequestBoard, TelegramUser
+from app.monitoring.worker import _allowed_request_board_ids, _user_template_context
 from app.plan_service import get_plan, grant_vip
 
 
@@ -66,6 +67,30 @@ class MonitoringPlanLimitTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(allowed.intersection(self.basic_ids), set())
         self.assertEqual(allowed.intersection(self.vip_ids), set(self.vip_ids[:15]))
+
+    async def test_notification_context_uses_real_profile_and_safe_mention(self):
+        async with self.factory() as session:
+            session.add(TelegramUser(
+                telegram_id=303,
+                first_name="<Obsve>",
+                last_name="Tester",
+                username="obsve_test",
+                language_code="id",
+            ))
+            await session.commit()
+            context = await _user_template_context(
+                session,
+                303,
+                datetime(2026, 12, 13, 10, 30, tzinfo=timezone.utc),
+                "vip",
+            )
+
+        self.assertEqual(context["NAME"], "<Obsve>")
+        self.assertEqual(context["SURNAME"], "Tester")
+        self.assertEqual(context["USERNAME"], "obsve_test")
+        self.assertEqual(context["LANG"], "id")
+        self.assertEqual(context["PLAN"], "Vip")
+        self.assertIn("&lt;Obsve&gt; Tester", context["MENTION"])
 
 
 if __name__ == "__main__":
