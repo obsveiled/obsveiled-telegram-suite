@@ -1,22 +1,46 @@
-"""Main menu and help navigation for public bot users."""
+"""Unified suite home menu plus Board Monitor navigation."""
 from __future__ import annotations
 
 from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 
-from app.database import get_session_factory
-from app.plan_service import get_effective_plan
+from app.database import TelegramUser, get_session_factory
+from app.plan_service import get_effective_plan, get_plan
 from app.template_service import ensure_default_templates, render_message
 
-router = Router(name="public_menu")
+router = Router(name="suite_menu")
 
 
 def _menu_keyboard() -> InlineKeyboardMarkup:
+    """Top-level menu shown by /start and /menu."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔗 Public Link Scanner", callback_data="suite:public_scanner")],
+        [InlineKeyboardButton(text="📊 Board Monitor", callback_data="suite:board_monitor")],
+        [
+            InlineKeyboardButton(text="👤 Akun Saya", callback_data="suite:account"),
+            InlineKeyboardButton(text="👑 Membership", callback_data="suite:membership"),
+        ],
+    ])
+
+
+def _board_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📌 Request Board", callback_data="menu:boards")],
         [InlineKeyboardButton(text="🔔 Keyword Alert", callback_data="menu:keywords")],
-        [InlineKeyboardButton(text="ℹ️ Bantuan", callback_data="menu:help")],
+        [InlineKeyboardButton(text="ℹ️ Bantuan Board Monitor", callback_data="menu:help")],
+        [InlineKeyboardButton(text="↩️ Menu Utama", callback_data="suite:home")],
+    ])
+
+
+def _back_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="↩️ Menu Utama", callback_data="suite:home")],
     ])
 
 
@@ -75,6 +99,89 @@ async def show_help(message: Message) -> None:
     await message.answer(text, parse_mode="HTML", reply_markup=_menu_keyboard())
 
 
+@router.callback_query(F.data == "suite:home")
+async def show_suite_home(callback: CallbackQuery) -> None:
+    if callback.message is not None:
+        await _send_menu(callback.message)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "suite:public_scanner")
+async def show_public_scanner(callback: CallbackQuery) -> None:
+    if callback.message is not None:
+        await callback.message.answer(
+            "<b>🔗 Public Link Scanner</b>\n\n"
+            "Pindai username profil dan public link dari channel publik yang kamu miliki/kelola.\n\n"
+            "• /scan — pilih metode login\n"
+            "• /scan qr — login QR Telegram\n"
+            "• /scan otp — login nomor telepon dan kode\n"
+            "• /cancel — hentikan proses aktif\n"
+            "• /clearall — bersihkan proses scan milikmu\n\n"
+            "<i>Login hanya dilakukan melalui sesi Telegram milikmu sendiri.</i>",
+            parse_mode="HTML",
+            reply_markup=_back_keyboard(),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "suite:board_monitor")
+async def show_board_monitor(callback: CallbackQuery) -> None:
+    if callback.message is not None:
+        await callback.message.answer(
+            "<b>📊 Board Monitor</b>\n\n"
+            "Kelola MasterPoll Request Board, arsip request, Keyword Alert, "
+            "akun pemantau, dan notifikasi.",
+            parse_mode="HTML",
+            reply_markup=_board_menu_keyboard(),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "suite:account")
+async def show_account(callback: CallbackQuery) -> None:
+    factory = get_session_factory()
+    async with factory() as session:
+        user = await session.get(TelegramUser, callback.from_user.id)
+        plan = (await get_effective_plan(session, callback.from_user.id)).capitalize()
+    name = " ".join(part for part in (
+        callback.from_user.first_name or "",
+        callback.from_user.last_name or "",
+    ) if part)
+    if callback.message is not None:
+        await callback.message.answer(
+            "<b>👤 Akun Saya</b>\n\n"
+            f"Nama: {name or '-'}\n"
+            f"Telegram ID: <code>{callback.from_user.id}</code>\n"
+            f"Username: @{callback.from_user.username if callback.from_user.username else '-'}\n"
+            f"Membership: <b>{plan}</b>",
+            parse_mode="HTML",
+            reply_markup=_back_keyboard(),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "suite:membership")
+async def show_membership(callback: CallbackQuery) -> None:
+    factory = get_session_factory()
+    async with factory() as session:
+        basic = await get_plan(session, "basic")
+        vip = await get_plan(session, "vip")
+        current = (await get_effective_plan(session, callback.from_user.id)).capitalize()
+    text = (
+        "<b>👑 Membership</b>\n\n"
+        f"Status akun: <b>{current}</b>\n\n"
+        f"<b>Basic</b> — maksimal {basic.max_boards} board aktif; "
+        "pengiriman ke grup/channel tidak tersedia.\n\n"
+        f"<b>VIP</b> — maksimal {vip.max_boards} board aktif; "
+        f"pengiriman grup: {'tersedia' if vip.allow_groups else 'tidak tersedia'}; "
+        f"channel: {'tersedia' if vip.allow_channels else 'tidak tersedia'}.\n\n"
+        "Benefit dan batas paket dapat diatur oleh Owner."
+    )
+    if callback.message is not None:
+        await callback.message.answer(text, parse_mode="HTML", reply_markup=_back_keyboard())
+    await callback.answer()
+
+
 @router.callback_query(F.data.startswith("menu:"))
 async def handle_menu_callback(callback: CallbackQuery) -> None:
     if callback.message is None:
@@ -113,5 +220,7 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     else:
         await callback.answer("Menu tidak tersedia.", show_alert=True)
         return
-    await callback.message.answer(text, parse_mode="HTML", reply_markup=_menu_keyboard())
+    await callback.message.answer(
+        text, parse_mode="HTML", reply_markup=_board_menu_keyboard()
+    )
     await callback.answer()
