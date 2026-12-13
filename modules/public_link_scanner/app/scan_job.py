@@ -437,8 +437,9 @@ async def wait_for_phone_login(client, chat_id):
 async def wait_for_qr_login(client, chat_id):
     qr_login = await client.qr_login()
     for attempt in range(6):
-        # Reuse the existing cancel channel while the QR is displayed.
-        internal_post("/internal/phase", {"request_id": REQUEST_ID, "phase": "phone"})
+        # Keep the request busy: /cancel is still routed explicitly, while
+        # arbitrary chat text must not be mistaken for a phone-number input.
+        internal_post("/internal/phase", {"request_id": REQUEST_ID, "phase": "busy"})
         qr = qrcode.QRCode(box_size=9, border=4)
         qr.add_data(qr_login.url)
         qr.make(fit=True)
