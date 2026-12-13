@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import worker, { LoginState, UserState } from "../src/index.js";
+import worker, { BoardMonitorQueue, LoginState, UserState } from "../src/index.js";
 
 class MockStorage {
   constructor() {
@@ -20,9 +20,40 @@ class MockStorage {
       get: async (key) => this.values.get(key),
       put: async (key, value) => { this.values.set(key, value); },
       delete: async (key) => { this.values.delete(key); },
+      list: async ({ prefix = "", limit = 1000 } = {}) => new Map(
+        [...this.values.entries()]
+          .filter(([key]) => key.startsWith(prefix))
+          .sort(([a], [b]) => a.localeCompare(b))
+          .slice(0, limit)
+      ),
     };
     return callback(txn);
   }
+}
+
+
+function makeBoardQueue() {
+  const updates = [];
+  const storage = new MockStorage();
+  const queue = new BoardMonitorQueue({ storage }, {});
+  return {
+    updates,
+    binding: {
+      idFromName: () => "board-monitor",
+      get: () => ({
+        fetch: async (url, options = {}) => {
+          const response = await queue.fetch(new Request(url, options));
+          if (new URL(url).pathname === "/enqueue" && response.ok) {
+            const body = JSON.parse(options.body);
+            updates.push(body.update);
+          }
+          return response;
+        },
+      }),
+    },
+    queue,
+    storage,
+  };
 }
 
 function makeContext() {
@@ -181,13 +212,13 @@ test("UserState enforces the hourly scan quota even after active leases are rele
 
 test("QR busy phase routes ordinary text to Board Monitor but keeps /cancel in scanner", async () => {
   const requestId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const boardCalls = [];
+  const boardQueue = makeBoardQueue();
   const telegramCalls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, options = {}) => {
     const target = String(url);
     if (target.startsWith("https://board.test/")) {
-      boardCalls.push({ url: target, body: JSON.parse(options.body) });
+      throw new Error("Board Monitor updates must use the Durable Object queue");
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
     if (target.includes("api.telegram.org")) {
@@ -199,8 +230,7 @@ test("QR busy phase routes ordinary text to Board Monitor but keeps /cancel in s
 
   const env = {
     TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
-    BOARD_MONITOR_WEBHOOK_URL: "https://board.test/internal/telegram/update",
-    BOARD_MONITOR_INTERNAL_SECRET: "board-secret",
+    BOARD_MONITOR_QUEUE: boardQueue.binding,
     BOT_TOKEN: "test-token",
     SCAN_STATE: {
       get: async (key) => key === "active:123" ? requestId : null,
@@ -253,12 +283,12 @@ test("QR busy phase routes ordinary text to Board Monitor but keeps /cancel in s
   try {
     const ordinaryText = await sendUpdate("hello during QR login");
     assert.equal(ordinaryText.status, 200);
-    assert.equal(boardCalls.length, 1);
-    assert.equal(boardCalls[0].body.message.text, "hello during QR login");
+    assert.equal(boardQueue.updates.length, 1);
+    assert.equal(boardQueue.updates[0].message.text, "hello during QR login");
 
     const cancel = await sendUpdate("/cancel");
     assert.equal(cancel.status, 200);
-    assert.equal(boardCalls.length, 1);
+    assert.equal(boardQueue.updates.length, 1);
     assert.equal(telegramCalls.length, 1);
     assert.match(telegramCalls[0].url, /sendMessage$/);
   } finally {
@@ -269,13 +299,13 @@ test("QR busy phase routes ordinary text to Board Monitor but keeps /cancel in s
 
 test("queued GitHub scan is not marked stale while its one-time dispatch key exists", async () => {
   const requestId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-  const boardCalls = [];
+  const boardQueue = makeBoardQueue();
   let clearedLoginState = false;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, options = {}) => {
     const target = String(url);
     if (target.startsWith("https://board.test/")) {
-      boardCalls.push(JSON.parse(options.body));
+      throw new Error("Board Monitor updates must use the Durable Object queue");
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
     throw new Error(`Unexpected fetch target: ${target}`);
@@ -283,8 +313,7 @@ test("queued GitHub scan is not marked stale while its one-time dispatch key exi
 
   const env = {
     TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
-    BOARD_MONITOR_WEBHOOK_URL: "https://board.test/internal/telegram/update",
-    BOARD_MONITOR_INTERNAL_SECRET: "board-secret",
+    BOARD_MONITOR_QUEUE: boardQueue.binding,
     SCAN_STATE: {
       get: async (key) => {
         if (key === "active:123") return requestId;
@@ -337,7 +366,7 @@ test("queued GitHub scan is not marked stale while its one-time dispatch key exi
     );
     assert.equal(response.status, 200);
     assert.equal(clearedLoginState, false);
-    assert.equal(boardCalls.length, 1);
+    assert.equal(boardQueue.updates.length, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -345,13 +374,13 @@ test("queued GitHub scan is not marked stale while its one-time dispatch key exi
 
 
 test("cancel without an active scanner request is handled by the scanner, not Board Monitor", async () => {
-  const boardCalls = [];
+  const boardQueue = makeBoardQueue();
   const telegramCalls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, options = {}) => {
     const target = String(url);
     if (target.startsWith("https://board.test/")) {
-      boardCalls.push(target);
+      throw new Error("Board Monitor updates must use the Durable Object queue");
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
     if (target.includes("api.telegram.org")) {
@@ -394,7 +423,7 @@ test("cancel without an active scanner request is handled by the scanner, not Bo
       env,
     );
     assert.equal(response.status, 200);
-    assert.equal(boardCalls.length, 0);
+    assert.equal(boardQueue.updates.length, 0);
     assert.equal(telegramCalls.length, 1);
     assert.match(telegramCalls[0].text, /Tidak ada proses scan/);
   } finally {
@@ -615,13 +644,13 @@ test("/clearall recovers and clears a lease even when its KV active pointer is m
 
 test("a valid Durable Object lease prevents false stale cleanup during a KV heartbeat gap", async () => {
   const requestId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-  const boardCalls = [];
+  const boardQueue = makeBoardQueue();
   let clearedLoginState = false;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, options = {}) => {
     const target = String(url);
     if (target.startsWith("https://board.test/")) {
-      boardCalls.push(JSON.parse(options.body));
+      throw new Error("Board Monitor updates must use the Durable Object queue");
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
     throw new Error(`Unexpected fetch target: ${target}`);
@@ -629,8 +658,7 @@ test("a valid Durable Object lease prevents false stale cleanup during a KV hear
 
   const env = {
     TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
-    BOARD_MONITOR_WEBHOOK_URL: "https://board.test/internal/telegram/update",
-    BOARD_MONITOR_INTERNAL_SECRET: "board-secret",
+    BOARD_MONITOR_QUEUE: boardQueue.binding,
     SCAN_STATE: {
       get: async (key) => {
         if (key === "active:123") return requestId;
@@ -691,8 +719,98 @@ test("a valid Durable Object lease prevents false stale cleanup during a KV hear
     );
     assert.equal(response.status, 200);
     assert.equal(clearedLoginState, false);
-    assert.equal(boardCalls.length, 1);
+    assert.equal(boardQueue.updates.length, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("Board Monitor queue deduplicates updates, leases in order, and requires a matching ack token", async () => {
+  const { ctx, storage } = makeContext();
+  const queue = new BoardMonitorQueue(ctx, {});
+  const update = { update_id: 9001, message: { text: "private payload" } };
+  const enqueue = () => queue.fetch(new Request("https://queue.test/enqueue", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ update }),
+  }));
+  const first = await enqueue();
+  assert.deepEqual(await first.json(), {
+    queued: true,
+    duplicate: false,
+    key: "item:0000000000000001",
+  });
+  assert.deepEqual(await (await enqueue()).json(), { queued: false, duplicate: true });
+
+  const claimRequest = () => queue.fetch(new Request("https://queue.test/claim", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ lease_seconds: 300 }),
+  }));
+  const claimed = await (await claimRequest()).json();
+  assert.equal(claimed.item.update_id, 9001);
+  assert.deepEqual(claimed.item.update, update);
+  assert.equal(typeof claimed.item.lease_token, "string");
+  assert.deepEqual(await (await claimRequest()).json(), { item: null });
+
+  const wrongAck = await queue.fetch(new Request("https://queue.test/ack", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ key: claimed.item.key, lease_token: "wrong-token" }),
+  }));
+  assert.equal(wrongAck.status, 409);
+
+  const correctAck = await queue.fetch(new Request("https://queue.test/ack", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      key: claimed.item.key,
+      lease_token: claimed.item.lease_token,
+    }),
+  }));
+  assert.deepEqual(await correctAck.json(), { acked: true });
+  assert.deepEqual(await (await claimRequest()).json(), { item: null });
+  assert.equal(storage.values.has(claimed.item.key), false);
+});
+
+
+test("Board Monitor queue redelivers an expired lease and rejects malformed acknowledgements", async () => {
+  const { ctx, storage } = makeContext();
+  const queue = new BoardMonitorQueue(ctx, {});
+  await queue.fetch(new Request("https://queue.test/enqueue", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ update: { update_id: 9002, message: { text: "retry" } } }),
+  }));
+  const claim = async () => (await queue.fetch(new Request("https://queue.test/claim", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ lease_seconds: 30 }),
+  }))).json();
+  const first = await claim();
+  const stored = storage.values.get(first.item.key);
+  stored.lease_until = Date.now() - 1;
+  storage.values.set(first.item.key, stored);
+  const retry = await claim();
+  assert.equal(retry.item.update_id, 9002);
+  assert.equal(retry.item.attempts, 2);
+  const malformed = await queue.fetch(new Request("https://queue.test/ack", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ key: "bad-key", lease_token: retry.item.lease_token }),
+  }));
+  assert.equal(malformed.status, 400);
+});
+
+
+test("Worker protects queue claim and acknowledgement endpoints with the queue secret", async () => {
+  const { binding } = makeBoardQueue();
+  const env = { BOARD_MONITOR_QUEUE: binding, BOARD_MONITOR_QUEUE_SECRET: "queue-secret" };
+  const response = await worker.fetch(new Request("https://worker.test/internal/queue/claim", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-suite-queue-secret": "wrong" },
+    body: JSON.stringify({}),
+  }), env);
+  assert.equal(response.status, 403);
 });
