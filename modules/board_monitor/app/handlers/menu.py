@@ -174,14 +174,29 @@ async def show_membership(callback: CallbackQuery) -> None:
         basic = await get_plan(session, "basic")
         vip = await get_plan(session, "vip")
         current = (await get_effective_plan(session, callback.from_user.id)).capitalize()
+        basic_intro = await render_message(session, "basic_plan", {
+            "BOARD_LIMIT": basic.max_boards,
+        })
+        vip_intro = await render_message(session, "vip_plan", {
+            "BOARD_LIMIT": vip.max_boards,
+        })
+
+    def plan_details(plan) -> str:
+        return "\\n".join([
+            f"• Request Board: {'aktif' if plan.request_board else 'nonaktif'}",
+            f"• Keyword Alert: {'aktif' if plan.keyword_alert else 'nonaktif'} "
+            f"({plan.max_keyword_sources} sumber, {plan.max_keywords} keyword)",
+            f"• Notifikasi DM: {'aktif' if plan.allow_dm else 'nonaktif'}",
+            f"• Grup: {'diizinkan' if plan.allow_groups else 'tidak diizinkan'}",
+            f"• Channel: {'diizinkan' if plan.allow_channels else 'tidak diizinkan'}",
+            f"• Daily digest: {'aktif' if plan.daily_digest else 'nonaktif'}",
+        ])
+
     text = (
-        "<b>👑 Membership</b>\n\n"
-        f"Status akun: <b>{current}</b>\n\n"
-        f"<b>Basic</b> — maksimal {basic.max_boards} board aktif; "
-        "pengiriman ke grup/channel tidak tersedia.\n\n"
-        f"<b>VIP</b> — maksimal {vip.max_boards} board aktif; "
-        f"pengiriman grup: {'tersedia' if vip.allow_groups else 'tidak tersedia'}; "
-        f"channel: {'tersedia' if vip.allow_channels else 'tidak tersedia'}.\n\n"
+        "<b>👑 Membership</b>\\n\\n"
+        f"Status akun: <b>{current}</b>\\n\\n"
+        f"{basic_intro}\\n{plan_details(basic)}\\n\\n"
+        f"{vip_intro}\\n{plan_details(vip)}\\n\\n"
         "Benefit dan batas paket dapat diatur oleh Owner."
     )
     if callback.message is not None:
