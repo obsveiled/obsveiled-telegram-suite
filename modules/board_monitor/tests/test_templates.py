@@ -41,6 +41,31 @@ class TemplateValidationTests(unittest.TestCase):
             '<a href="tg://user?id=12345">Obsve</a>',
         )
 
+    def test_board_added_template_supports_editable_confirmation_fields(self):
+        rendered = render_template(
+            "board_added",
+            get_default_template("board_added"),
+            {
+                "BOARD_NAME": "<MasterPoll>",
+                "BOARD_ID": 17,
+                "MESSAGE_ID": 9001,
+                "MONITORING_ACCOUNT": "Akun pribadi",
+            },
+        )
+        self.assertIn("&lt;MasterPoll&gt;", rendered)
+        self.assertIn("<code>17</code>", rendered)
+        self.assertIn("<code>9001</code>", rendered)
+        self.assertIn("Akun pribadi", rendered)
+
+    def test_usage_limit_template_renders_plan_and_current_limit(self):
+        rendered = render_template(
+            "usage_limit",
+            get_default_template("usage_limit"),
+            {"PLAN": "VIP", "CURRENT_COUNT": 15, "USAGE_LIMIT": 15},
+        )
+        self.assertIn("VIP", rendered)
+        self.assertIn("15/15", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()
