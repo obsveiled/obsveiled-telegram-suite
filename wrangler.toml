@@ -1,7 +1,6 @@
-# New Worker configuration for the integration repository.
-# Create a NEW KV namespace and replace the placeholder id before deployment.
-# Do not reuse the production Public Link Scanner namespace during migration.
-name = "obsveiled-telegram-suite"
+# Isolated staging Worker for the integration repository.
+# This Worker must use only newly created staging resources.
+name = "obsveiled-suite-staging"
 main = "modules/public_link_scanner/cloudflare-worker/src/index.js"
 compatibility_date = "2026-12-13"
 workers_dev = true
