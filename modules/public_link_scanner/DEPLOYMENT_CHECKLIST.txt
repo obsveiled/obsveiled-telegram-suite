@@ -1,0 +1,9 @@
+1. Upload isi paket ke folder proyek yang sudah ada di GitHub (replace file bernama sama).
+2. Jadikan repository Private untuk menjaga privasi.
+3. Tambahkan 5 GitHub Actions secrets sesuai README.
+4. Buat Cloudflare Worker + KV binding SCAN_STATE.
+5. Isi Worker secrets/variables sesuai README, lalu deploy.
+6. Daftarkan Telegram webhook ke /telegram/webhook.
+7. Kirim /id, masukkan ID ke ALLOWED_USER_IDS, deploy ulang.
+8. Kirim /scan.
+Catatan: versi ini membatalkan login jika akun meminta password 2FA; tidak pernah meminta OTP/password lewat chat.
