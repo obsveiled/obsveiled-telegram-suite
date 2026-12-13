@@ -182,7 +182,7 @@ async def show_membership(callback: CallbackQuery) -> None:
         })
 
     def plan_details(plan) -> str:
-        return "\\n".join([
+        return "\n".join([
             f"• Request Board: {'aktif' if plan.request_board else 'nonaktif'}",
             f"• Keyword Alert: {'aktif' if plan.keyword_alert else 'nonaktif'} "
             f"({plan.max_keyword_sources} sumber, {plan.max_keywords} keyword)",
@@ -193,10 +193,10 @@ async def show_membership(callback: CallbackQuery) -> None:
         ])
 
     text = (
-        "<b>👑 Membership</b>\\n\\n"
-        f"Status akun: <b>{current}</b>\\n\\n"
-        f"{basic_intro}\\n{plan_details(basic)}\\n\\n"
-        f"{vip_intro}\\n{plan_details(vip)}\\n\\n"
+        "<b>👑 Membership</b>\n\n"
+        f"Status akun: <b>{current}</b>\n\n"
+        f"{basic_intro}\n{plan_details(basic)}\n\n"
+        f"{vip_intro}\n{plan_details(vip)}\n\n"
         "Benefit dan batas paket dapat diatur oleh Owner."
     )
     if callback.message is not None:
