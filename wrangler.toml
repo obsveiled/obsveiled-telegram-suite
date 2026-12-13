@@ -22,3 +22,11 @@ class_name = "UserState"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["LoginState", "UserState"]
+
+[[durable_objects.bindings]]
+name = "BOARD_MONITOR_QUEUE"
+class_name = "BoardMonitorQueue"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["BoardMonitorQueue"]
