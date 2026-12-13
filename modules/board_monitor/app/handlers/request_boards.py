@@ -248,16 +248,35 @@ async def list_my_boards(message: Message) -> None:
         return
     factory = get_session_factory()
     async with factory() as session:
+        plan_name, plan = await _get_user_plan(session, message.from_user.id)
         boards = list((await session.scalars(
             select(RequestBoard).where(RequestBoard.owner_id == message.from_user.id)
             .order_by(RequestBoard.id.desc())
         )).all())
+        allowed_ids = set()
+        if plan.request_board and plan.max_boards > 0:
+            allowed_ids = set((await session.scalars(
+                select(RequestBoard.id)
+                .where(
+                    RequestBoard.owner_id == message.from_user.id,
+                    RequestBoard.is_active.is_(True),
+                )
+                .order_by(RequestBoard.id)
+                .limit(plan.max_boards)
+            )).all())
         rows = []
         for board in boards:
             count = await session.scalar(select(func.count()).select_from(RequestEntry).where(
                 RequestEntry.board_id == board.id
             ))
-            status = "🟢 Aktif" if board.is_active else "⏸ Nonaktif"
+            if not board.is_active:
+                status = "⏸ Nonaktif"
+            elif not plan.request_board:
+                status = "⏸ Fitur tidak aktif di paket"
+            elif board.id not in allowed_ids:
+                status = f"⏸ Di luar kuota {plan.max_boards} board"
+            else:
+                status = "🟢 Aktif dipantau"
             rows.append(
                 f"• <b>{html.escape(board.source_name or 'Request Board')}</b> — ID <code>{board.id}</code>\n"
                 f"  {status} · {count} request diarsipkan · "
@@ -266,7 +285,10 @@ async def list_my_boards(message: Message) -> None:
     if not rows:
         await message.answer("Kamu belum memiliki Request Board. Gunakan /add_board untuk menambahkan.")
         return
-    await message.answer("<b>Request Board kamu</b>\n\n" + "\n\n".join(rows), parse_mode="HTML")
+    await message.answer(
+        f"<b>Request Board kamu ({plan_name.upper()})</b>\n\n" + "\n\n".join(rows),
+        parse_mode="HTML",
+    )
 
 
 @router.message(Command("board_archive"))
