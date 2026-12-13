@@ -26,10 +26,10 @@ class AddBoard(StatesGroup):
 
 
 @router.message(Command("add_board"))
+async def start_add_board(message: Message, state: FSMContext) -> None:
     if message.chat.type != "private":
         await message.answer("Pengelolaan Request Board hanya dapat dilakukan melalui chat pribadi bot.")
         return
-async def start_add_board(message: Message, state: FSMContext) -> None:
     await state.clear()
     await state.set_state(AddBoard.waiting_for_link)
     await message.answer(
