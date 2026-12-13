@@ -204,6 +204,7 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                     continue
                 await ensure_default_templates(session)
                 for entry in result.new_entries:
+                    plan_name = await get_effective_plan(session, board.owner_id)
                     text = await render_message(session, "board_new_request", {
                         "ID": board.owner_id,
                         "NAME": "",
@@ -215,7 +216,7 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                         "TIME": "",
                         "WEEKDAY": "",
                         "GROUPNAME": board.source_name,
-                        "PLAN": "Basic",
+                        "PLAN": plan_name.capitalize(),
                         "BOARD_NAME": board.source_name or str(board.message_id),
                         "REQUEST_TEXT": entry[:2400],
                         "EVENT_TIME": _format_time(
@@ -305,6 +306,7 @@ async def _handle_new_message(bot: Bot, identity_label: str, event) -> None:
         )
         message_time = _format_time(event.message.date, get_settings().timezone)
         for match in matches:
+            plan_name = await get_effective_plan(session, match.owner_id)
             claimed = await claim_alert_delivery(
                 session, match, event.chat_id, event.message.id
             )
@@ -322,7 +324,7 @@ async def _handle_new_message(bot: Bot, identity_label: str, event) -> None:
                     "TIME": "",
                     "WEEKDAY": "",
                     "GROUPNAME": match.source_title,
-                    "PLAN": "Basic",
+                    "PLAN": plan_name.capitalize(),
                     "KEYWORD": match.keyword,
                     "SOURCE_NAME": match.source_title,
                     "MESSAGE_TIME": message_time,
