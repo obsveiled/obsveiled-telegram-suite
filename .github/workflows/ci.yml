@@ -19,8 +19,8 @@ jobs:
       run:
         working-directory: modules/public_link_scanner
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install -r requirements.txt
@@ -38,8 +38,8 @@ jobs:
       run:
         working-directory: modules/board_monitor
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
       - name: Validate repository-root deploy entry points
