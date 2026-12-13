@@ -1,15 +1,11 @@
 import asyncio
 import base64
-import csv
 import io
 import json
 import logging
 import os
-import re
 import time
 import threading
-from collections import defaultdict
-from urllib.parse import urlparse
 
 import requests
 import qrcode
@@ -42,8 +38,6 @@ if len(LOGIN_INPUT_KEY) != 32:
     raise RuntimeError("LOGIN_INPUT_KEY must decode to exactly 32 bytes")
 
 BOT_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
-MAX_DIALOGS = 80
-MESSAGES_PER_DIALOG = 300
 INPUT_TIMEOUT_SECONDS = 900
 TELEGRAM_RPC_TIMEOUT_SECONDS = 120
 CANCEL_EVENT = threading.Event()
@@ -534,21 +528,6 @@ async def wait_for_qr_login(client, chat_id):
             raise
 
     raise TimeoutError("QR Telegram tidak berhasil dipindai")
-
-def extract_links(message_text):
-    found = set()
-    if not message_text:
-        return found
-    pattern = r"(?i)(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/[A-Za-z0-9_+/?=.-]+"
-    for item in re.findall(pattern, message_text):
-        item = item.rstrip(".,);]}")
-        found.add(
-            item if item.startswith(("http://", "https://")) else "https://" + item
-        )
-    for username in re.findall(r"(?<![\w/])@([A-Za-z][A-Za-z0-9_]{4,31})", message_text):
-        found.add(f"https://t.me/{username}")
-    return found
-
 
 def entity_url(entity):
     username = getattr(entity, "username", None)
