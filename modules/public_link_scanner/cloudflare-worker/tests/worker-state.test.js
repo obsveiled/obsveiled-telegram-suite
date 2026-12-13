@@ -379,3 +379,58 @@ test("cancel without an active scanner request is handled by the scanner, not Bo
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("heartbeat stops a runner that lost its per-user lease and refreshes active KV pointers", async () => {
+  const requestId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  let leaseOk = false;
+  const writes = [];
+  const env = {
+    INTERNAL_SECRET: "runner-secret",
+    SCAN_STATE: {
+      get: async (key) => {
+        if (key === `request:${requestId}`) return "123";
+        if (key === "active:123") return requestId;
+        if (key === `owner:${requestId}`) return "123";
+        return null;
+      },
+      put: async (key, value, options) => writes.push({ key, value, options }),
+    },
+    USER_STATE: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async () => new Response(JSON.stringify({ ok: leaseOk }), { status: 200 }),
+      }),
+    },
+  };
+
+  const sendHeartbeat = () => worker.fetch(
+    new Request("https://worker.test/internal/heartbeat", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-internal-secret": "runner-secret",
+      },
+      body: JSON.stringify({ request_id: requestId }),
+    }),
+    env,
+  );
+
+  const lostLease = await sendHeartbeat();
+  assert.equal(lostLease.status, 409);
+  assert.equal(writes.length, 0);
+
+  leaseOk = true;
+  const renewedLease = await sendHeartbeat();
+  assert.equal(renewedLease.status, 200);
+  assert.deepEqual(
+    writes.map((item) => item.key).sort(),
+    [
+      `active:123`,
+      `heartbeat:${requestId}`,
+      `owner:${requestId}`,
+      `request:${requestId}`,
+    ].sort(),
+  );
+  assert.ok(writes.every((item) => item.options.expirationTtl > 0));
+});
