@@ -320,3 +320,62 @@ test("queued GitHub scan is not marked stale while its one-time dispatch key exi
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("cancel without an active scanner request is handled by the scanner, not Board Monitor", async () => {
+  const boardCalls = [];
+  const telegramCalls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target.startsWith("https://board.test/")) {
+      boardCalls.push(target);
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    if (target.includes("api.telegram.org")) {
+      telegramCalls.push(JSON.parse(options.body));
+      return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch target: ${target}`);
+  };
+
+  const env = {
+    TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
+    BOT_TOKEN: "test-token",
+    SCAN_STATE: { get: async () => null, delete: async () => {} },
+    USER_STATE: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async () => new Response(JSON.stringify({ active: null }), { status: 200 }),
+      }),
+    },
+  };
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://worker.test/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": "webhook-secret",
+        },
+        body: JSON.stringify({
+          update_id: 4,
+          message: {
+            message_id: 12,
+            chat: { id: 123, type: "private" },
+            from: { id: 123 },
+            text: "/cancel",
+          },
+        }),
+      }),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.equal(boardCalls.length, 0);
+    assert.equal(telegramCalls.length, 1);
+    assert.match(telegramCalls[0].text, /Tidak ada proses scan/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
