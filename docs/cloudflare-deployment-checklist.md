@@ -9,7 +9,7 @@ Do not deploy until every required item below is complete.
 - [ ] Create/deploy the new Worker with the `LoginState` and `UserState` Durable Object classes and migrations.
 - [ ] Confirm the new Worker has no production webhook configured yet.
 
-## Worker secrets and variables
+Wrangler is configured with `keep_vars = true` so dashboard-managed non-secret variables are not silently removed during deploys. Keep the KV namespace ID and Durable Object migrations isolated to this new Worker.\n\n## Worker secrets and variables
 
 Secrets:
 - [ ] `BOT_TOKEN` — staging bot token first.
