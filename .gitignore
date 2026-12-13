@@ -10,6 +10,8 @@ venv/
 # Telegram sessions and local databases
 *.session
 *.session-journal
+*.pem
+*.key
 *.sqlite
 *.sqlite3
 *.db
