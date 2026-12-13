@@ -29,6 +29,9 @@ async def begin_personal_connection(message: Message) -> None:
     user = message.from_user
     if user is None:
         return
+    if message.chat.type != "private":
+        await message.answer("Demi keamanan, hubungkan akun Telegram melalui chat pribadi bot.")
+        return
     try:
         public_key = export_transfer_public_key()
         # Fail early if the at-rest encryption key is missing or malformed.
@@ -88,6 +91,9 @@ async def begin_personal_connection(message: Message) -> None:
 async def receive_encrypted_personal_session(message: Message) -> None:
     user = message.from_user
     if user is None or not message.text:
+        return
+    if message.chat.type != "private":
+        await message.answer("Demi keamanan, kirim transfer akun hanya melalui chat pribadi bot.")
         return
     try:
         payload = decrypt_session_transfer(message.text.strip())
