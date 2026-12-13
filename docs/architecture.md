@@ -2,7 +2,7 @@
 
 ## User-facing entry point
 
-One Telegram bot is the only public bot for the combined suite. Its main menu routes users to Public Link Scanner, Board Monitor, Account and membership, and Owner controls.
+One Telegram bot is the only public bot for the combined suite. Its private-chat menu routes users to Public Link Scanner, Board Monitor, and Account/Membership. Owner controls remain private command-driven controls rather than a public menu item.
 
 Username Scanner is deliberately excluded and remains an independent FadeHost deployment and repository.
 
@@ -18,13 +18,13 @@ The existing Public Link Scanner uses a Cloudflare Worker plus GitHub Actions to
 
 ### Board Monitor execution
 
-Board Monitor uses Python/aiogram for bot interactions and Telethon for persistent MTProto event monitoring. The target design must separate bot update ingress from the long-running MTProto listener. The listener may remain on a persistent Python host while communicating with the Cloudflare edge through authenticated internal APIs or a durable queue.
+Board Monitor uses Python/aiogram for bot interactions and Telethon for persistent MTProto event monitoring. The implementation separates bot update ingress from the long-running MTProto listener: the Cloudflare Worker forwards Board Monitor updates to a private authenticated FastAPI adapter, while the Telethon listener runs under the same persistent Python suite runtime. The host must provide durable writable storage.
 
 Do not run both polling and webhook consumers for the same bot token. The integrated design must have exactly one update-ingress mechanism.
 
 ## Data and identity
 
-The current Board Monitor has its own SQLAlchemy persistence models for users, plans, VIP subscriptions, request boards, archived entries, keyword rules, monitoring identities, templates, destinations, and worker heartbeats. Public Link Scanner has separate KV/Durable Object state for scan and login workflows.
+The current Board Monitor has its own SQLAlchemy persistence models for users, plans, VIP subscriptions, request boards, archived entries, keyword rules, monitoring identities, templates, destinations, worker heartbeats, and persistent FSM state. Public Link Scanner has separate KV/Durable Object state for scan and login workflows.
 
 Do not force an immediate schema merge. First map ownership, identifiers, retention, and migration requirements. Keep MTProto sessions encrypted and never expose raw session material to Cloudflare logs or GitHub.
 
