@@ -31,6 +31,10 @@ GitHub Actions secrets for the scan runner:
 - [ ] `WORKER_INTERNAL_SECRET` — same value as Worker `INTERNAL_SECRET`.
 - [ ] `LOGIN_INPUT_KEY` — same encryption key as Worker.
 
+## Webhook update types
+
+When registering the staging webhook, include at least `message` and `callback_query` in `allowed_updates`. Add membership updates only if the final handlers require them.
+
 ## Staging verification
 
 - [ ] Board Monitor adapter health endpoint responds.
