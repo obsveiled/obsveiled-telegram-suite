@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.types import Update
+from aiogram.types import ErrorEvent, Update
 from fastapi import FastAPI, Header, HTTPException, Request
 
 from app.config import get_settings
@@ -43,6 +43,24 @@ dispatcher: Dispatcher | None = None
 background_tasks: list[asyncio.Task] = []
 
 
+async def handle_dispatcher_error(event: ErrorEvent) -> bool:
+    """Send the Owner-editable generic error text without logging update contents."""
+    logger.error("Unhandled Board Monitor handler error: %s", type(event.exception).__name__)
+    update = event.update
+    message = update.message
+    if message is None and update.callback_query is not None:
+        message = update.callback_query.message
+    if message is not None and message.chat.type == "private" and bot is not None:
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                text = await render_message(session, "generic_error", {})
+            await bot.send_message(message.chat.id, text, parse_mode=ParseMode.HTML)
+        except Exception as exc:
+            logger.error("Generic error notice failed: %s", type(exc).__name__)
+    return True
+
+
 def build_dispatcher() -> Dispatcher:
     dp = Dispatcher(storage=PersistentFSMStorage())
     activity = UserActivityMiddleware()
@@ -60,6 +78,7 @@ def build_dispatcher() -> Dispatcher:
         menu_router,
     ):
         dp.include_router(router)
+    dp.errors.register(handle_dispatcher_error)
     return dp
 
 
