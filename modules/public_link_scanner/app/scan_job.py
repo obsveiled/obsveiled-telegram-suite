@@ -19,6 +19,7 @@ from telethon import TelegramClient, functions
 from telethon.errors import (
     PhoneCodeExpiredError,
     PhoneCodeInvalidError,
+    FloodWaitError,
     SessionPasswordNeededError,
 )
 from telethon.sessions import StringSession
@@ -313,6 +314,38 @@ class UserFacingError(Exception):
     """A safe, actionable login error that can be shown without leaking details."""
 
 
+async def telegram_call_with_floodwait(chat_id, stage, operation_factory):
+    """Respect one short Telegram FloodWait, then stop safely if it repeats."""
+    try:
+        return await telegram_call(stage, operation_factory())
+    except FloodWaitError as exc:
+        seconds = max(1, int(exc.seconds))
+        if seconds > 15 * 60:
+            raise UserFacingError(
+                f"Telegram meminta jeda {seconds} detik. Scan dihentikan aman; "
+                "coba lagi setelah batas waktu Telegram berakhir."
+            ) from None
+        say(
+            chat_id,
+            f"Telegram meminta jeda sementara ({seconds} detik) pada tahap {stage}. "
+            "Aku menunggu sesuai batas Telegram sebelum melanjutkan.",
+        )
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if CANCEL_EVENT.is_set():
+                raise RuntimeError("Proses dihentikan oleh pengguna")
+            await asyncio.sleep(min(1, deadline - time.monotonic()))
+        if CANCEL_EVENT.is_set():
+            raise RuntimeError("Proses dihentikan oleh pengguna")
+        try:
+            return await telegram_call(stage, operation_factory())
+        except FloodWaitError as retry_exc:
+            raise UserFacingError(
+                f"Telegram masih membatasi permintaan ({int(retry_exc.seconds)} detik). "
+                "Scan dihentikan aman agar tidak mengulang permintaan terlalu cepat."
+            ) from None
+
+
 async def wait_for_phone_login(client, chat_id):
     phone = await asyncio.to_thread(
         wait_for_input,
@@ -537,7 +570,9 @@ async def scan_account(chat_id):
             "url": url,
             "source": source,
             "ownership": ownership,
-            "status": "unknown",
+            # Telegram returned this profile/channel as an owned/admined public entity.
+            # A second resolveUsername RPC per result is unnecessary and can trigger FloodWait.
+            "status": "resolvable",
         })
 
     try:
@@ -570,14 +605,17 @@ async def scan_account(chat_id):
             raise RuntimeError("Login Telegram tidak berhasil")
 
         say(chat_id, "Login berhasil. Mengambil username profil dan channel milikmu...")
-        me = await telegram_call("get_profile", client.get_me())
+        me = await telegram_call_with_floodwait(
+            chat_id, "get_profile", lambda: client.get_me()
+        )
 
         if getattr(me, "username", None):
             add("profile", entity_url(me), "account_profile", "account_username")
 
-        result = await telegram_call(
+        result = await telegram_call_with_floodwait(
+            chat_id,
             "get_owned_public_channels",
-            client(functions.channels.GetAdminedPublicChannelsRequest()),
+            lambda: client(functions.channels.GetAdminedPublicChannelsRequest()),
         )
 
         for entity in getattr(result, "chats", []):
@@ -591,23 +629,6 @@ async def scan_account(chat_id):
                 "admined_public_channels",
                 ownership,
             )
-
-        for row in rows:
-            parsed = urlparse(row["url"])
-            username = parsed.path.strip("/").split("/")[0]
-            if not username:
-                continue
-
-            try:
-                await telegram_call(
-                    "resolve_public_username",
-                    client.get_entity(username),
-                )
-                row["status"] = "resolvable"
-            except Exception:
-                if CANCEL_EVENT.is_set():
-                    raise
-                row["status"] = "unknown"
 
         if CANCEL_EVENT.is_set():
             raise RuntimeError("Proses dihentikan oleh pengguna")
