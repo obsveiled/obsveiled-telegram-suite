@@ -12,6 +12,12 @@ class MockStorage {
   async get(key) { return this.values.get(key); }
   async put(key, value) { this.values.set(key, value); }
   async delete(key) { return this.values.delete(key); }
+  async list({ prefix = "", limit = 1000 } = {}) {
+    return new Map([...this.values.entries()]
+      .filter(([key]) => key.startsWith(prefix))
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(0, limit));
+  }
   async setAlarm(value) { this.alarm = value; }
   async deleteAlarm() { this.alarm = null; }
 
