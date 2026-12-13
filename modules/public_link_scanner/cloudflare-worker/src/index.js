@@ -120,6 +120,11 @@ async function clearRequestState(env, requestId, knownChatId = null, knownOwnerI
 }
 
 async function isRequestStale(env, requestId) {
+  // A queued workflow has not claimed its one-time scan key yet. Do not expire
+  // it merely because GitHub Actions is taking longer than expected to start.
+  const stillQueued = await env.SCAN_STATE.get(`scan:${requestId}`);
+  if (stillQueued) return false;
+
   const heartbeat = await env.SCAN_STATE.get(`heartbeat:${requestId}`);
   if (heartbeat) {
     const lastSeen = Number(heartbeat);
@@ -127,20 +132,16 @@ async function isRequestStale(env, requestId) {
   }
   const createdValue = await env.SCAN_STATE.get(`created:${requestId}`);
   if (createdValue === null) {
-    // Legacy requests predate heartbeat metadata. A request still in the
-    // GitHub dispatch queue retains its one-time scan key.
-    const stillQueued = await env.SCAN_STATE.get(`scan:${requestId}`);
-    if (stillQueued) return false;
+    // Legacy requests predate heartbeat metadata.
     try {
       const state = await loginStateCall(env, requestId, "/phase");
-      // Keep legacy requests alive only while a recognized login/scan phase exists.
       return !state.phase;
     } catch (_) {
       return true;
     }
   }
   const created = Number(createdValue);
-  // Allow GitHub Actions time to queue and start.
+  // Once claimed, allow the runner time to publish its first heartbeat.
   return Number.isFinite(created) && created > 0 && Date.now() - created > 15 * 60_000;
 }
 
@@ -438,10 +439,8 @@ async function processScannerUpdate(update, env) {
 
   // Atomically reserve one active scan and consume the hourly quota per user.
   const requestId = crypto.randomUUID();
-  const rateWindow = Math.floor(Date.now() / 3_600_000);
   const reservation = await userStateCall(env, userId, "/reserve", "POST", {
     request_id: requestId,
-    rate_window: rateWindow,
     max_scans: 5,
   });
   if (!reservation.accepted) {
@@ -784,9 +783,8 @@ export class UserState {
 
     if (request.method === "POST" && url.pathname === "/reserve") {
       const requestId = String(body.request_id || "");
-      const rateWindow = Number(body.rate_window);
       const maxScans = Math.max(1, Math.min(20, Number(body.max_scans) || 5));
-      if (!/^[0-9a-f-]{36}$/i.test(requestId) || !Number.isInteger(rateWindow)) {
+      if (!/^[0-9a-f-]{36}$/i.test(requestId)) {
         return json({ error: "invalid_reservation" }, 400);
       }
       const now = Date.now();
@@ -794,12 +792,20 @@ export class UserState {
         const active = await txn.get("active");
         if (active && active.expires_at > now) return { accepted: false, reason: "active" };
         if (active) await txn.delete("active");
-        const quota = await txn.get("quota");
-        const count = quota && quota.window === rateWindow ? quota.count : 0;
-        if (count >= maxScans) return { accepted: false, reason: "rate_limit" };
-        await txn.put("quota", { window: rateWindow, count: count + 1 });
+        // Rolling one-hour quota: fixed clock windows allowed bursts at the
+        // boundary (five scans just before and five just after each hour).
+        const storedQuota = await txn.get("quota");
+        const recentScans = (Array.isArray(storedQuota) ? storedQuota : [])
+          .filter((timestamp) => Number.isFinite(timestamp) && timestamp <= now &&
+            now - timestamp < 60 * 60_000);
+        if (recentScans.length >= maxScans) {
+          await txn.put("quota", recentScans);
+          return { accepted: false, reason: "rate_limit" };
+        }
+        recentScans.push(now);
+        await txn.put("quota", recentScans);
         await txn.put("active", { request_id: requestId, expires_at: now + 20 * 60_000 });
-        return { accepted: true, count: count + 1 };
+        return { accepted: true, count: recentScans.length };
       });
       if (result.accepted) await this.ctx.storage.setAlarm(now + 20 * 60_000);
       return json(result);
