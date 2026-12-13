@@ -1,30 +1,54 @@
 # Obsveiled Telegram Suite
 
-Private integration repository for a single Telegram bot that combines:
+Private integration repository for one Telegram bot combining:
 
-- **Public Link Scanner** — migrated from https://github.com/obsveiled/telegram-public-link-scanner.
-- **Board Monitor** — migrated from https://github.com/obsveiled/Board-Monitor.
+- **Public Link Scanner** — source: https://github.com/obsveiled/telegram-public-link-scanner
+- **Board Monitor** — source: https://github.com/obsveiled/Board-Monitor
+
+## Separate project
+
+Username Scanner is intentionally excluded. It remains its own bot and repository on FadeHost. It must not be migrated into this suite.
 
 ## Repository safety rules
 
 1. The two source repositories are preserved and must not be deleted, archived, overwritten, or repurposed.
-2. Username Scanner is a separate project and remains at https://github.com/obsveiled/telegram-username-scanner, deployed on FadeHost. It is out of scope.
-3. Do not copy secrets, bot tokens, Telegram API credentials, raw MTProto sessions, encryption keys, or production database files into Git.
-4. Do not deploy or change the existing production Worker until the integration has passed review and tests.
-5. Migrate incrementally and keep a rollback path to the original deployments.
+2. Do not copy secrets, bot tokens, Telegram API credentials, raw MTProto sessions, encryption keys, local databases, or production artifacts into Git.
+3. Do not deploy or change the existing production Worker or webhook until the integration has passed staging tests.
+4. Migrate incrementally and keep a rollback path to the original deployments.
 
 ## Target architecture
 
-- One Telegram bot token and one update-ingress path.
-- A unified bot router and shared user/membership/owner-management layer.
-- Separate Public Link Scanner and Board Monitor domain modules.
-- Cloudflare Worker as the public webhook/API edge and coordinator.
-- Persistent Python/Telethon background runtime for Board Monitor's MTProto listeners; Cloudflare Workers are not used as a permanent Telethon process host.
-- GitHub Actions remains an on-demand execution environment for the Public Link Scanner unless the audited implementation calls for a safer alternative.
-- Durable storage and idempotent jobs; no production state may depend only on ephemeral process memory.
+- One Telegram bot token and one public update ingress.
+- Cloudflare Worker receives Telegram webhook updates and routes them.
+- Public Link Scanner handles scan commands and active QR/OTP/2FA input in the Worker.
+- Other updates are forwarded to the private Board Monitor FastAPI adapter.
+- Board Monitor's aiogram routers process updates through `Dispatcher.feed_update`; it does not poll Telegram or register a webhook.
+- Board Monitor's Telethon listener remains a persistent Python background process on a host with durable storage.
+- GitHub Actions runs the Public Link Scanner's temporary Telethon scan job.
+- Shared user/membership/Owner management is a target integration phase; the imported Board Monitor database and scanner KV state have not yet been merged.
 
-## Current status
+## Current implementation status
 
-This repository is the new integration workspace. Initial integration scaffolding and architecture documentation are being prepared. It is **not yet ready for Cloudflare deployment**.
+- [x] New private integration repository created.
+- [x] Both original source trees imported without changing the originals.
+- [x] Single-webhook routing added to the Cloudflare Worker source.
+- [x] Private Board Monitor webhook adapter and persistent runtime entry point added.
+- [x] Root GitHub Actions workflow dispatch and CI checks added.
+- [x] Isolated Wrangler config created with a placeholder KV namespace ID.
+- [ ] Verify latest CI after the most recent Worker routing changes.
+- [ ] Deploy and test the Board Monitor adapter on a persistent host with durable storage.
+- [ ] Create new Cloudflare KV/DO resources and configure secrets.
+- [ ] Test the entire flow with a separate staging bot token.
+- [ ] Plan and test shared user/membership data.
+- [ ] Production cutover with rollback.
 
-See: docs/architecture.md, docs/migration-plan.md, and docs/decisions.md.
+**Not ready for Cloudflare deployment.** No production webhook, production Worker, existing source repository, or live bot configuration has been changed.
+
+## Next documents
+
+- `docs/source-audit.md`
+- `docs/source-import-status.md`
+- `docs/unified-webhook.md`
+- `docs/board-monitor-runtime.md`
+- `docs/cloudflare-deployment-checklist.md`
+- `docs/migration-plan.md`
