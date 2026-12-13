@@ -31,9 +31,10 @@ The complete current source tree has been imported under `modules/board_monitor`
 - scripts and existing tests
 
 Integration additions:
-- `app/webhook.py`: private aiogram update adapter; no Telegram polling or webhook registration.
-- `app/suite_runtime.py`: runtime entry point for the private adapter and persistent MTProto monitor.
-- `requirements-webhook.txt`: adapter dependencies.
+- `app/webhook.py`: aiogram dispatcher lifecycle and `feed_update` entry point; no public HTTP endpoint, Telegram polling, or webhook registration.
+- `app/queue_consumer.py`: authenticated outbound-HTTPS pull consumer with lease/ack handling.
+- `app/suite_runtime.py`: runtime entry point for the queue consumer and persistent MTProto monitor.
+- Root `requirements.txt`: installs the Board Monitor runtime dependencies for repository-root deployment.
 
 ## Integration progress
 
@@ -44,10 +45,10 @@ Integration additions:
 - [x] Add a private Board Monitor webhook adapter.
 - [x] Add root scan workflow and CI checks.
 - [x] Add new isolated Wrangler configuration template.
-- [x] Run CI: 53 Board Monitor tests, 5 Public Link Scanner Python tests, and 13 Cloudflare Worker JavaScript tests pass; Python matrix covers 3.12 and 3.13.
-- [ ] Deploy/test the Board Monitor adapter on a persistent host with durable storage.
+- [x] Run CI after queue refactor: 58 Board Monitor tests, 5 Public Link Scanner Python tests, and 17 Cloudflare Worker JavaScript tests pass; Python matrix covers 3.12 and 3.13 (four jobs green).
+- [ ] Deploy/test the Board Monitor queue consumer and Telethon runtime on a persistent host with durable storage.
 - [ ] Create new Cloudflare KV/DO resources and configure Worker secrets.
 - [ ] Test with a separate staging bot token.
 - [ ] Migrate the production bot only after all staging checks pass.
 
-**Status: not ready for Cloudflare deployment.**
+**Status: CI-green, but not ready for staging or Cloudflare deployment until live-host and end-to-end checks pass.**
