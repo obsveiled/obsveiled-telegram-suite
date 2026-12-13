@@ -1,48 +1,52 @@
 # Source Import Status
 
-Status as of 2026-12-13: initial, non-deployable source staging only.
+Status as of 2026-12-13.
 
 ## Public Link Scanner
 
-Imported under modules/public_link_scanner:
+Imported under `modules/public_link_scanner`:
 - Cloudflare Worker source
-- Bot handler/setup files
-- app configuration and entry point
-- requirements and render configuration
-- source README, deployment checklist, and non-production scan/validation workflow references
+- Python bot handler/setup and scan runner
+- configuration and requirements
+- source README and deployment checklist
+- non-production validation and scan workflow references
 
-Not imported:
-- app/scan_job.py (the key Python scan runner)
-- wrangler.toml (contains live Cloudflare account/binding identifiers and must be recreated for the new environment)
-- production deploy-worker workflow (must not be copied because it would risk deploying from this new integration repository)
-- empty package initializer files
+Intentionally not imported:
+- the old production deployment workflow
+- the old `wrangler.toml`, because it contains production account and KV identifiers
 
-The Public Link Scanner module is therefore incomplete and must not be treated as runnable from this repository yet.
+A new root-level `wrangler.toml` uses a new Worker name and placeholder KV namespace ID. Create a new KV namespace and configure secrets before any deployment.
 
 ## Board Monitor
 
-Imported under modules/board_monitor:
-- source README and environment example
-- requirements
-- app/main.py
-- app/combined.py
-- app/config.py
-- app/database.py
-- app/monitoring/worker.py
+The complete current source tree has been imported under `modules/board_monitor`, including:
+- aiogram handlers and middleware
+- SQLAlchemy database models
+- request-board parser and archive services
+- keyword alert services
+- monitoring worker
+- session vault and transfer services
+- owner plan/template services
+- scripts and existing tests
 
-Not yet imported:
-- all handlers
-- keyword alert and request-board services/parsers/archive services
-- plan/template/session services and vault
-- scripts
-- tests
-- package initializer files
+Integration additions:
+- `app/webhook.py`: private aiogram update adapter; no Telegram polling or webhook registration.
+- `app/suite_runtime.py`: runtime entry point for the private adapter and persistent MTProto monitor.
+- `requirements-webhook.txt`: adapter dependencies.
 
-The Board Monitor module is therefore incomplete and must not be treated as runnable from this repository yet.
+## Integration progress
 
-## Safety
+- [x] Preserve both original repositories.
+- [x] Import Public Link Scanner source, including scan runner.
+- [x] Import Board Monitor source and existing tests.
+- [x] Add unified Worker routing to send scanner traffic to the scanner module and other updates to the Board Monitor adapter.
+- [x] Add a private Board Monitor webhook adapter.
+- [x] Add root scan workflow and CI checks.
+- [x] Add new isolated Wrangler configuration template.
+- [ ] Run CI and fix all failures.
+- [ ] Deploy/test the Board Monitor adapter on a persistent host with durable storage.
+- [ ] Create new Cloudflare KV/DO resources and configure Worker secrets.
+- [ ] Test with a separate staging bot token.
+- [ ] Migrate the production bot only after all staging checks pass.
 
-- The original source repositories remain untouched.
-- No production secrets, raw sessions, database files, or live Cloudflare binding configuration were copied.
-- No Cloudflare Worker or Telegram webhook was changed.
-- Do not deploy this repository until both source imports are complete, the unified webhook architecture is implemented, and staging tests pass.
+**Status: not ready for Cloudflare deployment.**
