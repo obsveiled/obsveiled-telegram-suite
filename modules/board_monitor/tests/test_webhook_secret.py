@@ -1,63 +1,56 @@
 import unittest
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
-
-from fastapi import HTTPException
+from unittest.mock import patch
 
 from app import webhook
 
 
-class WebhookSecretTests(unittest.IsolatedAsyncioTestCase):
-    async def test_internal_adapter_rejects_missing_or_wrong_secret(self):
-        with patch.object(webhook.settings, "internal_secret", "expected-secret"):
-            with self.assertRaises(HTTPException) as missing:
-                await webhook.receive_update(request=None, x_suite_internal_secret=None)
-            self.assertEqual(missing.exception.status_code, 403)
+class BoardMonitorDispatcherTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dispatcher_rejects_updates_before_startup(self):
+        with (
+            patch.object(webhook, "bot", None),
+            patch.object(webhook, "dispatcher", None),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "not ready"):
+                await webhook.dispatch_update({"update_id": 1})
 
-            with self.assertRaises(HTTPException) as wrong:
-                await webhook.receive_update(request=None, x_suite_internal_secret="wrong")
-            self.assertEqual(wrong.exception.status_code, 403)
-
-            # A correct secret passes authentication and reaches readiness validation.
-            with self.assertRaises(HTTPException) as accepted:
-                await webhook.receive_update(
-                    request=None, x_suite_internal_secret="expected-secret"
-                )
-            self.assertEqual(accepted.exception.status_code, 503)
-
-    async def test_unhandled_private_update_uses_editable_generic_error_template(self):
+    async def test_dispatch_update_validates_and_feeds_aiogram_update(self):
         class FakeBot:
+            id = 123
+
+        class FakeDispatcher:
             def __init__(self):
                 self.calls = []
 
-            async def send_message(self, chat_id, text, **kwargs):
-                self.calls.append((chat_id, text))
-
-        class FakeSessionContext:
-            async def __aenter__(self):
-                return object()
-
-            async def __aexit__(self, *args):
-                return False
+            async def feed_update(self, bot, update):
+                self.calls.append((bot, update.update_id))
 
         fake_bot = FakeBot()
-        fake_message = SimpleNamespace(
-            chat=SimpleNamespace(type="private", id=321)
-        )
-        fake_update = SimpleNamespace(message=fake_message, callback_query=None)
-        fake_event = SimpleNamespace(
-            exception=RuntimeError("sensitive internal detail"),
-            update=fake_update,
-        )
+        fake_dispatcher = FakeDispatcher()
         with (
             patch.object(webhook, "bot", fake_bot),
-            patch.object(webhook, "get_session_factory", return_value=lambda: FakeSessionContext()),
-            patch.object(webhook, "render_message", new=AsyncMock(return_value="Custom safe error")),
+            patch.object(webhook, "dispatcher", fake_dispatcher),
         ):
-            handled = await webhook.handle_dispatcher_error(fake_event)
+            await webhook.dispatch_update({
+                "update_id": 42,
+                "message": {
+                    "message_id": 1,
+                    "date": 1,
+                    "chat": {"id": 123, "type": "private"},
+                    "from": {"id": 123, "is_bot": False, "first_name": "Test"},
+                    "text": "/start",
+                },
+            })
+        self.assertEqual(fake_dispatcher.calls, [(fake_bot, 42)])
 
-        self.assertTrue(handled)
-        self.assertEqual(fake_bot.calls, [(321, "Custom safe error")])
+    async def test_startup_requires_https_queue_endpoint(self):
+        with (
+            patch.object(webhook, "bot", None),
+            patch.object(webhook.settings, "bot_token", "test-token"),
+            patch.object(webhook.settings, "board_monitor_queue_url", "http://insecure.test"),
+            patch.object(webhook.settings, "board_monitor_queue_secret", "secret"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "HTTPS"):
+                await webhook.start_board_monitor()
 
 
 if __name__ == "__main__":
