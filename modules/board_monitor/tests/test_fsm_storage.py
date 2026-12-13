@@ -2,10 +2,11 @@ import unittest
 from unittest.mock import patch
 
 from aiogram.fsm.storage.base import BaseStorage, StorageKey
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.database import Base
-from app.fsm_storage import PersistentFSMStorage, _serialize_key
+from app.fsm_storage import FSMRecord, PersistentFSMStorage, _serialize_key
 
 
 class PersistentFSMStorageTests(unittest.IsolatedAsyncioTestCase):
@@ -63,6 +64,8 @@ class PersistentFSMStorageTests(unittest.IsolatedAsyncioTestCase):
         await self.storage.set_data(key, {})
         self.assertIsNone(await self.storage.get_state(key))
         self.assertEqual(await self.storage.get_data(key), {})
+        async with self.factory() as session:
+            self.assertIsNone(await session.get(FSMRecord, _serialize_key(key)))
 
 
 if __name__ == "__main__":
