@@ -98,7 +98,7 @@ async def receive_source_link(message: Message, state: FSMContext) -> None:
             KeywordSource.owner_id == user.id,
             KeywordSource.chat_id == chat_id,
         ))
-        if existing is None and current_count >= plan.max_keyword_sources:
+        if (existing is None or not existing.is_active) and current_count >= plan.max_keyword_sources:
             await ensure_default_templates(session)
             limit_text = await render_message(session, "usage_limit", {
                 "PLAN": plan_name.upper(),
@@ -185,7 +185,7 @@ async def choose_keyword_identity(callback: CallbackQuery, state: FSMContext) ->
             KeywordSource.owner_id == user.id,
             KeywordSource.chat_id == chat_id,
         ))
-        if existing is None and current_count >= plan.max_keyword_sources:
+        if (existing is None or not existing.is_active) and current_count >= plan.max_keyword_sources:
             await ensure_default_templates(session)
             limit_text = await render_message(session, "usage_limit", {
                 "PLAN": plan_name.upper(),
