@@ -221,10 +221,10 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
     await state.clear()
     if callback.message:
         suffix = (
-            "\\n\\nBoard diaktifkan kembali. Snapshot awal baru akan diambil; "
+            "\n\nBoard diaktifkan kembali. Snapshot awal baru akan diambil; "
             "perubahan selama masa nonaktif tidak diarsipkan."
             if reactivated else
-            "\\n\\nWorker akan mengambil snapshot awal lalu memantau perubahan berikutnya."
+            "\n\nWorker akan mengambil snapshot awal lalu memantau perubahan berikutnya."
         )
         await callback.message.answer(
             confirmation + suffix,
