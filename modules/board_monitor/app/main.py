@@ -64,8 +64,11 @@ async def vip_expiry_notifier(bot: Bot) -> None:
                 })
                 try:
                     await bot.send_message(subscription.user_id, text, parse_mode="HTML")
-                except Exception:
-                    logging.exception("VIP expiry notification failed (user_id=%s)", subscription.user_id)
+                except Exception as exc:
+                    logging.error(
+                        "VIP expiry notification failed (user_id=%s): %s",
+                        subscription.user_id, type(exc).__name__,
+                    )
                 else:
                     subscription.expired_notified_at = now
             if expired:
@@ -133,8 +136,11 @@ async def daily_digest_notifier(bot: Bot) -> None:
                     })
                     try:
                         await bot.send_message(user.telegram_id, text, parse_mode="HTML")
-                    except Exception:
-                        logging.exception("Daily digest delivery failed (user_id=%s)", user.telegram_id)
+                    except Exception as exc:
+                        logging.error(
+                            "Daily digest delivery failed (user_id=%s): %s",
+                            user.telegram_id, type(exc).__name__,
+                        )
                         continue
                     session.add(DailyDigestLog(
                         owner_id=user.telegram_id,
