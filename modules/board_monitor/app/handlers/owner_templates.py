@@ -48,6 +48,9 @@ def _edit_keyboard(key: str) -> InlineKeyboardMarkup:
 async def open_template_manager(message: Message, state: FSMContext) -> None:
     if not _is_owner(message.from_user.id if message.from_user else None):
         return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan Owner hanya dapat digunakan melalui chat pribadi.")
+        return
     await state.clear()
     await message.answer(
         "<b>Pengaturan Wording Bot</b>\nPilih pesan yang ingin kamu ubah. "
@@ -61,6 +64,9 @@ async def open_template_manager(message: Message, state: FSMContext) -> None:
 async def handle_template_callback(callback: CallbackQuery, state: FSMContext) -> None:
     if not _is_owner(callback.from_user.id):
         await callback.answer("Khusus Owner.", show_alert=True)
+        return
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Pengaturan Owner hanya dapat digunakan di chat pribadi.", show_alert=True)
         return
 
     parts = (callback.data or "").split(":")
@@ -139,6 +145,10 @@ async def handle_template_callback(callback: CallbackQuery, state: FSMContext) -
 async def receive_template_body(message: Message, state: FSMContext) -> None:
     if not _is_owner(message.from_user.id if message.from_user else None):
         await state.clear()
+        return
+    if message.chat.type != "private":
+        await state.clear()
+        await message.answer("Pengaturan Owner hanya dapat digunakan melalui chat pribadi.")
         return
     if message.text is None:
         await message.answer("Kirim template sebagai teks, bukan foto atau dokumen.")
