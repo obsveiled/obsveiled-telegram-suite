@@ -77,9 +77,9 @@ async def begin_personal_connection(message: Message) -> None:
         "1. Simpan kedua file yang dikirim bot dalam satu folder.\n"
         "2. Pastikan Python sudah terpasang, lalu jalankan:\n"
         "<code>pip install telethon cryptography</code>\n"
-        "3. Jalankan perintah berikut (ganti TOKEN dengan token di bawah):\n"
-        "<code>python connect_user_identity.py --token TOKEN --public-key board_monitor_server_public.pem</code>\n"
-        "4. Masukkan API_ID dan API_HASH dari my.telegram.org, nomor Telegram, lalu kode login/2FA di komputer.\n"
+        "3. Jalankan perintah berikut; token akan diminta secara tersembunyi oleh skrip:\n"
+        "<code>python connect_user_identity.py --public-key board_monitor_server_public.pem</code>\n"
+        "4. Salin token dari pesan berikut ke prompt tersembunyi, lalu masukkan API_ID/API_HASH dari my.telegram.org, nomor Telegram, dan kode login/2FA di komputer.\n"
         "5. Buka file <code>board_monitor_encrypted_transfer.txt</code> yang dihasilkan dan kirim seluruh isinya ke chat ini.\n\n"
         "⏳ Token berlaku 20 menit dan hanya bisa dipakai sekali. Jangan pernah mengirim session string mentah.",
         parse_mode="HTML",
