@@ -31,7 +31,7 @@ Set these in the server's environment settings, never in Git:
 - `API_ID` and `API_HASH`: Telegram MTProto app credentials.
 - `BOARD_MONITOR_INTERNAL_SECRET`: a new random secret for staging. It must later match the staging Cloudflare Worker secret.
 - `SESSION_ENCRYPTION_KEY`: a newly generated Fernet key for staging.
-- `SESSION_TRANSFER_PRIVATE_KEY_B64`: a staging-only private key generated locally using `scripts/generate_session_transfer_keys.py`.
+- `SESSION_TRANSFER_PRIVATE_KEY_B64`: a staging-only private key generated locally using `modules/board_monitor/scripts/generate_session_transfer_keys.py`.
 - `DATABASE_URL`: `sqlite+aiosqlite:///./data/board_monitor.db`
 - `TIMEZONE`: `Asia/Jakarta`
 
