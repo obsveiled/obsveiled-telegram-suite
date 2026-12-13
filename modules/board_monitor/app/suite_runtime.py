@@ -11,12 +11,13 @@ import os
 
 import uvicorn
 
+from app.database import close_database, init_database
 from app.monitoring.worker import run_worker
 
 logging.basicConfig(level=logging.INFO)
 
 
-async def run_webhook() -> None:
+async def run_webhook(stop_event: asyncio.Event) -> None:
     config = uvicorn.Config(
         "app.webhook:app",
         host="0.0.0.0",
@@ -25,24 +26,48 @@ async def run_webhook() -> None:
         proxy_headers=True,
     )
     server = uvicorn.Server(config)
-    await server.serve()
+    try:
+        await server.serve()
+    finally:
+        stop_event.set()
 
 
-async def run_monitor() -> None:
-    while True:
+async def monitor_supervisor(stop_event: asyncio.Event) -> None:
+    while not stop_event.is_set():
+        monitor_task = asyncio.create_task(
+            run_worker(manage_database=False), name="board-mtproto-monitor"
+        )
+        stop_task = asyncio.create_task(stop_event.wait())
+        done, _ = await asyncio.wait(
+            {monitor_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+        )
+        if stop_task in done:
+            monitor_task.cancel()
+            await asyncio.gather(monitor_task, return_exceptions=True)
+            return
+        stop_task.cancel()
+        await asyncio.gather(stop_task, return_exceptions=True)
         try:
-            await run_worker(manage_database=False)
+            monitor_task.result()
         except asyncio.CancelledError:
             raise
         except Exception:
             logging.exception("MTProto monitor stopped; retrying in 30 seconds.")
-        await asyncio.sleep(30)
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=30)
+        except asyncio.TimeoutError:
+            pass
 
 
 async def main() -> None:
-    async with asyncio.TaskGroup() as group:
-        group.create_task(run_webhook(), name="private-board-webhook")
-        group.create_task(run_monitor(), name="board-mtproto-monitor")
+    await init_database()
+    stop_event = asyncio.Event()
+    try:
+        async with asyncio.TaskGroup() as group:
+            group.create_task(run_webhook(stop_event), name="private-board-webhook")
+            group.create_task(monitor_supervisor(stop_event), name="board-monitor-supervisor")
+    finally:
+        await close_database()
 
 
 if __name__ == "__main__":
