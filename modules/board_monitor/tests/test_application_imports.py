@@ -19,10 +19,12 @@ class ApplicationImportTests(unittest.TestCase):
         import app.webhook  # noqa: F401
         import app.suite_runtime  # noqa: F401
         from app.webhook import app as webhook_app
+        from app.database import Base
         self.assertIn(
             "/internal/telegram/update",
             {route.path for route in webhook_app.routes},
         )
+        self.assertIn("fsm_records", Base.metadata.tables)
 
 
 if __name__ == "__main__":
