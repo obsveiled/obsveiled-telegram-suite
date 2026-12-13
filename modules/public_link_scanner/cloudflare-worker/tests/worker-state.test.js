@@ -135,7 +135,7 @@ test("UserState enforces the hourly scan quota even after active leases are rele
     const requestId = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
     const reserved = await state.fetch(new Request("https://user.test/reserve", {
       method: "POST",
-      body: JSON.stringify({ request_id: requestId, rate_window: 456, max_scans: 5 }),
+      body: JSON.stringify({ request_id: requestId, rate_window: 456 + index, max_scans: 5 }),
     }));
     assert.equal((await reserved.json()).accepted, true);
     const released = await state.fetch(new Request("https://user.test/release", {
@@ -239,6 +239,83 @@ test("QR busy phase routes ordinary text to Board Monitor but keeps /cancel in s
     assert.equal(boardCalls.length, 1);
     assert.equal(telegramCalls.length, 1);
     assert.match(telegramCalls[0].url, /sendMessage$/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("queued GitHub scan is not marked stale while its one-time dispatch key exists", async () => {
+  const requestId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const boardCalls = [];
+  let clearedLoginState = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target.startsWith("https://board.test/")) {
+      boardCalls.push(JSON.parse(options.body));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch target: ${target}`);
+  };
+
+  const env = {
+    TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
+    BOARD_MONITOR_WEBHOOK_URL: "https://board.test/internal/telegram/update",
+    BOARD_MONITOR_INTERNAL_SECRET: "board-secret",
+    SCAN_STATE: {
+      get: async (key) => {
+        if (key === "active:123") return requestId;
+        if (key === `scan:${requestId}`) return "123";
+        if (key === `created:${requestId}`) return String(Date.now() - 16 * 60_000);
+        if (key === `request:${requestId}`) return "123";
+        return null;
+      },
+      delete: async () => {},
+    },
+    LOGIN_STATE: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async (url) => {
+          const path = new URL(url).pathname;
+          if (path === "/clear") clearedLoginState = true;
+          return new Response(JSON.stringify(
+            path === "/phase" ? { phase: "busy" } : { ok: true }
+          ), { status: 200 });
+        },
+      }),
+    },
+    USER_STATE: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      }),
+    },
+  };
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://worker.test/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": "webhook-secret",
+        },
+        body: JSON.stringify({
+          update_id: 3,
+          message: {
+            message_id: 11,
+            chat: { id: 123, type: "private" },
+            from: { id: 123 },
+            text: "Board Monitor message while scan waits in GitHub queue",
+          },
+        }),
+      }),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.equal(clearedLoginState, false);
+    assert.equal(boardCalls.length, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
