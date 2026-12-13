@@ -529,6 +529,90 @@ test("cancel still clears a known request when the per-user Durable Object is un
 });
 
 
+test("/clearall recovers and clears a lease even when its KV active pointer is missing", async () => {
+  const requestId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  const deleted = [];
+  const telegramCalls = [];
+  let clearedLoginState = false;
+  let releasedLease = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes("api.telegram.org")) {
+      telegramCalls.push(JSON.parse(options.body));
+      return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch target: ${target}`);
+  };
+  const env = {
+    TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
+    BOT_TOKEN: "test-token",
+    SCAN_STATE: {
+      get: async (key) => {
+        if (key === "active:123") return null;
+        if (key === `owner:${requestId}`) return "123";
+        if (key === `request:${requestId}`) return "123";
+        return null;
+      },
+      delete: async (key) => { deleted.push(key); },
+    },
+    LOGIN_STATE: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async (url) => {
+          if (new URL(url).pathname === "/clear") clearedLoginState = true;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        },
+      }),
+    },
+    USER_STATE: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async (url) => {
+          const path = new URL(url).pathname;
+          if (path === "/state") {
+            return new Response(JSON.stringify({
+              active: { request_id: requestId, expires_at: Date.now() + 60_000 },
+            }), { status: 200 });
+          }
+          if (path === "/release") releasedLease = true;
+          return new Response(JSON.stringify({ released: true }), { status: 200 });
+        },
+      }),
+    },
+  };
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://worker.test/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": "webhook-secret",
+        },
+        body: JSON.stringify({
+          update_id: 7,
+          message: {
+            message_id: 15,
+            chat: { id: 123, type: "private" },
+            from: { id: 123 },
+            text: "/clearall",
+          },
+        }),
+      }),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.equal(clearedLoginState, true);
+    assert.equal(releasedLease, true);
+    assert.ok(deleted.includes(`owner:${requestId}`));
+    assert.equal(telegramCalls.length, 1);
+    assert.match(telegramCalls[0].text, /Semua proses scan\/login milikmu dihentikan/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("a valid Durable Object lease prevents false stale cleanup during a KV heartbeat gap", async () => {
   const requestId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
   const boardCalls = [];
