@@ -76,6 +76,8 @@ class MonitoringPlanLimitTests(unittest.IsolatedAsyncioTestCase):
                 last_name="Tester",
                 username="obsve_test",
                 language_code="id",
+                first_seen_at=datetime.now(timezone.utc),
+                last_seen_at=datetime.now(timezone.utc),
             ))
             await session.commit()
             context = await _user_template_context(
