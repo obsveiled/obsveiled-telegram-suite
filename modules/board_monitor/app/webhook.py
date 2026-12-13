@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import hmac
 import logging
-import os
 from contextlib import asynccontextmanager
 
 from aiogram import Bot, Dispatcher
@@ -69,7 +68,7 @@ async def lifespan(_: FastAPI):
     global bot, dispatcher, background_tasks
     if not settings.bot_token:
         raise RuntimeError("BOT_TOKEN must be configured for the unified bot.")
-    if not os.environ.get("BOARD_MONITOR_INTERNAL_SECRET"):
+    if not settings.internal_secret:
         raise RuntimeError("BOARD_MONITOR_INTERNAL_SECRET must be configured.")
 
     await init_database()
@@ -117,7 +116,7 @@ async def receive_update(
     request: Request,
     x_suite_internal_secret: str | None = Header(default=None),
 ):
-    expected = os.environ.get("BOARD_MONITOR_INTERNAL_SECRET", "")
+    expected = settings.internal_secret
     if not expected or not x_suite_internal_secret or not hmac.compare_digest(
         x_suite_internal_secret, expected
     ):
