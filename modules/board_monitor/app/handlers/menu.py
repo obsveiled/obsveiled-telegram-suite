@@ -67,6 +67,9 @@ def _user_context(user) -> dict:
 async def _send_menu(message: Message) -> None:
     if message.from_user is None:
         return
+    if message.chat.type != "private":
+        await message.answer("Menu layanan hanya dapat digunakan melalui chat pribadi bot.")
+        return
     factory = get_session_factory()
     async with factory() as session:
         await ensure_default_templates(session)
