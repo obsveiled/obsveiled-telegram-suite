@@ -21,7 +21,7 @@ Username Scanner is intentionally excluded. It remains its own bot and repositor
 - One Telegram bot token and one public update ingress.
 - Cloudflare Worker receives Telegram webhook updates and routes them.
 - Public Link Scanner handles scan commands and active QR/OTP/2FA input in the Worker.
-- Other updates are forwarded to the private Board Monitor FastAPI adapter.
+- Other updates are persisted in a dedicated Cloudflare Durable Object queue; the Python runtime pulls and acknowledges them over outbound HTTPS.
 - Board Monitor's aiogram routers process updates through `Dispatcher.feed_update`; it does not poll Telegram or register a webhook.
 - Board Monitor's Telethon listener remains a persistent Python background process on a host with durable storage.
 - GitHub Actions runs the Public Link Scanner's temporary Telethon scan job.
@@ -32,15 +32,15 @@ Username Scanner is intentionally excluded. It remains its own bot and repositor
 - [x] New private integration repository created.
 - [x] Both original source trees imported without changing the originals.
 - [x] Single-webhook routing added to the Cloudflare Worker source.
-- [x] Private Board Monitor webhook adapter, persistent FSM storage, and runtime entry point added.
+- [x] Durable Object queue, HTTPS pull consumer, persistent FSM storage, and runtime entry point added.
 - [x] Root Procfile and root requirements wrapper support repository-root deployment; CI validates both.
 - [x] Basic/VIP features and quotas are enforced at runtime for Request Board, Keyword Alert, and group/channel delivery.
 - [x] Personal settings, account transfer, archives, and Owner controls are restricted to private chats.
 - [x] Unified `/start` menu added for Public Link Scanner, Board Monitor, account, and membership.
 - [x] Root GitHub Actions workflow dispatch and CI checks added.
-- [x] CI passes on Python 3.12 and 3.13: 53 Board Monitor tests, 5 Public Link Scanner Python tests, and 13 Cloudflare Worker JavaScript tests per matrix run.
+- [x] Queue architecture and regression tests are being validated by the current GitHub Actions run; do not treat this repository as deployment-ready until it passes.
 - [x] Isolated Wrangler config created with a placeholder KV namespace ID.
-- [x] Verified latest CI after the most recent routing, lease-recovery, plan-enforcement, and security changes ([run 49087948787](https://github.com/obsveiled/obsveiled-telegram-suite/actions/runs/49087948787)).
+- [x] Previous CI passed before the pull-queue refactor; the new queue implementation requires its own passing CI run.
 - [ ] Deploy and test the Board Monitor adapter on a persistent host with durable storage.
 - [ ] Create new Cloudflare KV/DO resources and configure secrets.
 - [ ] Test the entire flow with a separate staging bot token.
