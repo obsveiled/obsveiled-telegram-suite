@@ -1,24 +1,21 @@
-"""Private update adapter for the unified Cloudflare webhook.
+"""Board Monitor bot lifecycle and Telegram update dispatcher.
 
-Telegram updates arrive at the Cloudflare Worker first. This service never
-registers a Telegram webhook and never polls updates; it only feeds validated
-updates into the existing Board Monitor aiogram routers.
+The service receives updates only by pulling them from the authenticated
+Cloudflare Durable Object queue. It does not expose a public HTTP endpoint
+and never registers or polls Telegram's Bot API webhook.
 """
 from __future__ import annotations
 
 import asyncio
-import hmac
 import logging
-from contextlib import asynccontextmanager
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import ErrorEvent, Update
-from fastapi import FastAPI, Header, HTTPException, Request
 
 from app.config import get_settings
-from app.database import init_database, get_session_factory
+from app.database import get_session_factory
 from app.fsm_storage import PersistentFSMStorage
 from app.template_service import render_message
 from app.handlers.destinations import router as destinations_router
@@ -35,9 +32,7 @@ from app.middleware import UserActivityMiddleware
 from app.plan_service import ensure_default_plans
 from app.template_service import ensure_default_templates
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("board_monitor.webhook")
-
+logger = logging.getLogger("board_monitor.dispatcher")
 settings = get_settings()
 bot: Bot | None = None
 dispatcher: Dispatcher | None = None
@@ -53,8 +48,7 @@ async def handle_dispatcher_error(event: ErrorEvent) -> bool:
         message = update.callback_query.message
     if message is not None and message.chat.type == "private" and bot is not None:
         try:
-            factory = get_session_factory()
-            async with factory() as session:
+            async with get_session_factory()() as session:
                 text = await render_message(session, "generic_error", {})
             await bot.send_message(message.chat.id, text, parse_mode=ParseMode.HTML)
         except Exception as exc:
@@ -83,15 +77,17 @@ def build_dispatcher() -> Dispatcher:
     return dp
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
+async def start_board_monitor() -> None:
     global bot, dispatcher, background_tasks
+    if bot is not None:
+        return
     if not settings.bot_token:
         raise RuntimeError("BOT_TOKEN must be configured for the unified bot.")
-    if not settings.internal_secret:
-        raise RuntimeError("BOARD_MONITOR_INTERNAL_SECRET must be configured.")
+    if not settings.board_monitor_queue_url.startswith("https://"):
+        raise RuntimeError("BOARD_MONITOR_QUEUE_URL must be an HTTPS Cloudflare Worker URL.")
+    if not settings.board_monitor_queue_secret:
+        raise RuntimeError("BOARD_MONITOR_QUEUE_SECRET must be configured.")
 
-    await init_database()
     async with get_session_factory()() as session:
         await ensure_default_templates(session)
         await ensure_default_plans(session)
@@ -105,54 +101,23 @@ async def lifespan(_: FastAPI):
         asyncio.create_task(vip_expiry_notifier(bot), name="vip-expiry-notifier"),
         asyncio.create_task(daily_digest_notifier(bot), name="daily-digest-notifier"),
     ]
-    logger.info("Board Monitor private update adapter started; Telegram polling is disabled.")
-    try:
-        yield
-    finally:
-        for task in background_tasks:
-            task.cancel()
-        await asyncio.gather(*background_tasks, return_exceptions=True)
-        if bot is not None:
-            await bot.session.close()
-        bot = None
-        dispatcher = None
-        background_tasks = []
+    logger.info("Board Monitor dispatcher ready; updates are pulled over HTTPS.")
 
 
-app = FastAPI(
-    title="Obsveiled Suite — Board Monitor Update Adapter",
-    version="0.1.0",
-    lifespan=lifespan,
-)
-
-
-@app.get("/health")
-async def health():
-    return {"ok": True, "service": "board-monitor-update-adapter"}
-
-
-@app.post("/internal/telegram/update")
-async def receive_update(
-    request: Request,
-    x_suite_internal_secret: str | None = Header(default=None),
-):
-    expected = settings.internal_secret
-    if not expected or not x_suite_internal_secret or not hmac.compare_digest(
-        x_suite_internal_secret, expected
-    ):
-        raise HTTPException(status_code=403, detail="Forbidden")
+async def dispatch_update(payload: dict) -> None:
     if bot is None or dispatcher is None:
-        raise HTTPException(status_code=503, detail="Adapter is not ready")
+        raise RuntimeError("Board Monitor dispatcher is not ready.")
+    update = Update.model_validate(payload, context={"bot": bot})
+    await dispatcher.feed_update(bot, update)
 
-    try:
-        payload = await request.json()
-        update = Update.model_validate(payload, context={"bot": bot})
-        await dispatcher.feed_update(bot, update)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        # Avoid logging raw update payloads, encrypted transfer envelopes, or
-        # request details that may contain user-provided sensitive content.
-        logger.error("Board Monitor update processing failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=500, detail="Update processing failed") from None
-    return {"ok": True}
+
+async def stop_board_monitor() -> None:
+    global bot, dispatcher, background_tasks
+    for task in background_tasks:
+        task.cancel()
+    await asyncio.gather(*background_tasks, return_exceptions=True)
+    background_tasks = []
+    if bot is not None:
+        await bot.session.close()
+    bot = None
+    dispatcher = None
