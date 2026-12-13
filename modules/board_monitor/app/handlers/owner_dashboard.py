@@ -33,6 +33,12 @@ def _is_owner(user_id: int | None) -> bool:
 async def owner_dashboard(message: Message) -> None:
     if not _is_owner(message.from_user.id if message.from_user else None):
         return
+    if message.chat.type != "private":
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
+        return
     now = datetime.now(timezone.utc)
     factory = get_session_factory()
     async with factory() as session:
