@@ -102,6 +102,9 @@ async def show_help(message: Message) -> None:
 
 
 @router.callback_query(F.data == "suite:home")
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Menu ini hanya dapat digunakan melalui chat pribadi bot.", show_alert=True)
+        return
 async def show_suite_home(callback: CallbackQuery) -> None:
     if callback.message is not None:
         await callback.message.answer(
@@ -112,6 +115,9 @@ async def show_suite_home(callback: CallbackQuery) -> None:
 
 
 @router.callback_query(F.data == "suite:public_scanner")
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Menu ini hanya dapat digunakan melalui chat pribadi bot.", show_alert=True)
+        return
 async def show_public_scanner(callback: CallbackQuery) -> None:
     if callback.message is not None:
         await callback.message.answer(
@@ -130,6 +136,9 @@ async def show_public_scanner(callback: CallbackQuery) -> None:
 
 
 @router.callback_query(F.data == "suite:board_monitor")
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Menu ini hanya dapat digunakan melalui chat pribadi bot.", show_alert=True)
+        return
 async def show_board_monitor(callback: CallbackQuery) -> None:
     if callback.message is not None:
         await callback.message.answer(
@@ -143,6 +152,9 @@ async def show_board_monitor(callback: CallbackQuery) -> None:
 
 
 @router.callback_query(F.data == "suite:account")
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Menu ini hanya dapat digunakan melalui chat pribadi bot.", show_alert=True)
+        return
 async def show_account(callback: CallbackQuery) -> None:
     factory = get_session_factory()
     async with factory() as session:
@@ -168,6 +180,9 @@ async def show_account(callback: CallbackQuery) -> None:
 
 
 @router.callback_query(F.data == "suite:membership")
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Menu ini hanya dapat digunakan melalui chat pribadi bot.", show_alert=True)
+        return
 async def show_membership(callback: CallbackQuery) -> None:
     factory = get_session_factory()
     async with factory() as session:
@@ -206,6 +221,9 @@ async def show_membership(callback: CallbackQuery) -> None:
 
 
 @router.callback_query(F.data.startswith("menu:"))
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Menu ini hanya dapat digunakan melalui chat pribadi bot.", show_alert=True)
+        return
 async def handle_menu_callback(callback: CallbackQuery) -> None:
     if callback.message is None:
         await callback.answer()
