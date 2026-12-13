@@ -1,48 +1,62 @@
 # Migration Plan
 
-## Phase 0 — Audit (current)
+## Phase 0 — Source and deployment audit
 
 - [x] Confirm both source repositories exist and are accessible.
 - [x] Create a new private integration repository.
-- [ ] Audit current branches, workflows, deployment bindings, environment variable names, database assumptions, and test coverage.
+- [x] Audit default branches, source layouts, workflows, runtime dependencies, environment variable names, database assumptions, and existing tests.
 - [ ] Identify the exact active production bot token/webhook owner without exposing token values.
-- [ ] Confirm the current Board Monitor deployment/runtime and persistence location.
-- [ ] Document all existing user-visible commands and callback formats.
+- [ ] Confirm the Board Monitor hosting provider and durable persistence location.
+- [x] Review the existing user-facing commands, callback routing, and Owner/member features.
+
+The source-level findings and live-deployment unknowns are recorded in `docs/source-audit.md`.
 
 ## Phase 1 — Safe source import
 
-- Import source code into this repository under clearly separated module directories or preserve a migration snapshot.
-- Do not delete or modify either source repository.
-- Remove all secrets, session files, local databases, backup folders, and production artifacts from imported content.
-- Add automated tests and CI before changing runtime behavior.
+- [x] Import the complete Board Monitor source tree under `modules/board_monitor`.
+- [x] Import the Public Link Scanner source and scan runner under `modules/public_link_scanner`.
+- [x] Keep production Wrangler identifiers and production deployment workflow out of the new repository.
+- [x] Add root ignore rules for secrets, sessions, local databases, and runtime files.
+- [x] Add integration-specific CI and source import documentation.
+- [x] Preserve both original repositories without modifying or deleting them.
 
-## Phase 2 — Unified bot ingress
+## Phase 2 — Unified bot ingress (code implementation)
 
-- Select one webhook ingress for the shared bot token.
-- Route updates to module handlers without duplicate polling/webhook consumers.
-- Preserve Public Link Scanner's QR/OTP, cancellation, and per-user scan state.
-- Port Board Monitor's user-facing handlers to the unified router while keeping MTProto listener processes independent.
+- [x] Implement a single Cloudflare Worker webhook router.
+- [x] Route Public Link Scanner commands and active QR/OTP/2FA input to the scanner module.
+- [x] Forward other Telegram updates to a private Board Monitor FastAPI adapter.
+- [x] Feed Board Monitor updates through aiogram `Dispatcher.feed_update`, without polling or webhook registration.
+- [x] Add a unified `/start` menu for Public Link Scanner, Board Monitor, account, and membership.
+- [x] Keep the Board Monitor MTProto listener as a persistent Python process.
+- [ ] Verify the combined flow with a staging bot token and real Telegram updates.
 
 ## Phase 3 — Shared management
 
-- Define shared user identity and owner permissions.
-- Preserve Board Monitor Basic/VIP limits and configurable benefits.
-- Decide whether and how Public Link Scanner uses shared account records without changing its current access policy accidentally.
-- Plan database migration and rollback before moving production data.
+- [ ] Define shared user identity and Owner permissions across modules.
+- [x] Preserve Board Monitor Basic/VIP defaults: 3/15 active boards and group/channel delivery restricted to VIP.
+- [x] Preserve Owner-editable Board Monitor plan limits, benefits, and message templates.
+- [ ] Decide whether Public Link Scanner should use any shared membership entitlement; its current scan quota/access policy must not change accidentally.
+- [ ] Plan any database migration and rollback before moving production data.
 
 ## Phase 4 — Staging and verification
 
-- Run unit tests, import checks, webhook signature/secret checks, authorization tests, queue recovery tests, and migration tests.
-- Test QR and OTP login, 2FA, cancellation, /clearall, scan results, Board Monitor request parsing using the 👤 separator, archive deduplication, VIP limits, and group/channel delivery.
-- Verify MTProto reconnection and FloodWait handling.
-- Verify that redeployment does not erase persistent queues or archives.
+- [x] Add automated CI for Python imports/tests and Worker JavaScript syntax.
+- [ ] Confirm the latest CI run after the newest menu and Worker changes.
+- [ ] Test webhook signature and internal-secret enforcement.
+- [ ] Test QR and OTP login, 2FA, cancellation, /clearall, and scan results.
+- [ ] Test Board Monitor parsing with the fixed 👤 separator, archive deduplication, VIP limits, and group/channel delivery.
+- [ ] Verify MTProto reconnection and FloodWait handling.
+- [ ] Verify queues, archives, sessions, and database survive redeployment/restart.
+- [ ] Verify no second polling or webhook consumer exists for the shared bot token.
 
 ## Phase 5 — Cloudflare readiness
 
 Only after all previous phases pass:
-- Prepare a separate staging Worker and non-production bot token.
-- Configure secrets and bindings through the Cloudflare dashboard or secure secret tooling.
-- Validate webhook routing and internal worker authentication.
-- Report explicitly when the project is ready for Cloudflare deployment.
+- [ ] Deploy the Board Monitor adapter and MTProto runtime to a persistent host with durable storage.
+- [ ] Create new isolated Cloudflare KV/DO resources and replace the placeholder namespace ID.
+- [ ] Configure Worker and GitHub Actions secrets.
+- [ ] Deploy a staging Worker and register a separate staging bot webhook.
+- [ ] Complete end-to-end staging tests and rollback rehearsal.
+- [ ] Review production cutover plan before changing the live bot.
 
-**Current status:** Not ready for Cloudflare deployment. No production deployment has been changed by this repository setup.
+**Current status:** Integration code and source imports are in place, but the project is **not ready for Cloudflare deployment**. No production deployment, live webhook, or original repository has been changed.
