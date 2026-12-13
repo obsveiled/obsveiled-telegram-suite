@@ -2,7 +2,6 @@ import unittest
 from unittest.mock import patch
 
 from aiogram.fsm.storage.base import BaseStorage, StorageKey
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.database import Base
