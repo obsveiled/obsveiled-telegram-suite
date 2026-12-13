@@ -176,6 +176,8 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                 RequestBoard.is_active.is_(True),
             )
         )).all())
+        if not boards:
+            return
         allowed_board_ids = await _allowed_request_board_ids(session)
         boards = [board for board in boards if board.id in allowed_board_ids]
         for board in boards:
