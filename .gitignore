@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Telegram sessions and local databases
+*.session
+*.session-journal
+*.sqlite
+*.sqlite3
+*.db
+data/
+board_monitor_encrypted_transfer.txt
+
+# Node / Cloudflare local state
+node_modules/
+.wrangler/
+.dev.vars
+.dev.vars.*
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
