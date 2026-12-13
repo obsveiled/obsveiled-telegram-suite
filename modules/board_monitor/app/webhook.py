@@ -18,7 +18,7 @@ from aiogram.types import Update
 from fastapi import FastAPI, Header, HTTPException, Request
 
 from app.config import get_settings
-from app.database import close_database, init_database, get_session_factory
+from app.database import init_database, get_session_factory
 from app.handlers.destinations import router as destinations_router
 from app.handlers.keyword_alert import router as keyword_alert_router
 from app.handlers.menu import router as menu_router
@@ -90,7 +90,6 @@ async def lifespan(_: FastAPI):
         await asyncio.gather(*background_tasks, return_exceptions=True)
         if bot is not None:
             await bot.session.close()
-        await close_database()
         bot = None
         dispatcher = None
         background_tasks = []
