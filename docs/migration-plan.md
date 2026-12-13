@@ -41,7 +41,7 @@ The source-level findings and live-deployment unknowns are recorded in `docs/sou
 ## Phase 4 — Staging and verification
 
 - [x] Add automated CI for Python imports/tests and Worker JavaScript syntax.
-- [ ] Confirm the latest CI run after the newest menu and Worker changes.
+- [x] Confirm CI passed after the newest menu and Worker changes.
 - [ ] Test webhook signature and internal-secret enforcement.
 - [ ] Test QR and OTP login, 2FA, cancellation, /clearall, and scan results.
 - [ ] Test Board Monitor parsing with the fixed 👤 separator, archive deduplication, VIP limits, and group/channel delivery.
