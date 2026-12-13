@@ -8,6 +8,18 @@ The user previously received the Silly Development panel message that all free s
 
 The free server is modest: 256 MB RAM, 25% CPU and 1 GB disk. The account allowance is up to two free servers, but node capacity can still prevent creation. The free databases are capped at 50 MiB each; this project should use its local SQLite database on the server disk for staging rather than putting an expanding archive database in that small quota.
 
+## Network-security blocker — do not deploy yet
+
+Silly Development's Python servers expose an address and port, but the provider does not supply a domain name or HTTPS certificate for that server endpoint. The current integration sends Board Monitor updates from the Cloudflare Worker to FastAPI over an HTTP request.
+
+**Do not point `BOARD_MONITOR_WEBHOOK_URL` at a plain `http://` server address.** Telegram updates can contain private chat content and session-transfer payloads; sending them over unencrypted public HTTP is not acceptable. The internal-secret header does not encrypt the request.
+
+Before staging on Silly Development, one of these must be completed:
+- provide a trusted HTTPS origin for the FastAPI adapter, or
+- redesign the handoff so the Worker stores updates in Cloudflare and the Python process retrieves them outbound over HTTPS (pull-based queue).
+
+Until one of those is implemented and tested, keep the staging server undeployed and the production Worker/webhook untouched.
+
 ## Create the staging server
 
 1. Create one free Python server in Silly Development when free capacity is available.
@@ -42,7 +54,7 @@ Never paste tokens, API hashes, encryption keys, session files, or database cont
 ## Staging sequence
 
 1. Confirm the bot starts and the health endpoint is reachable on the port supplied by the host.
-2. Create separate staging Cloudflare Worker resources: a new Worker name, a new KV namespace, and new Durable Object instances. Do not bind the production `SCAN_STATE` KV or production Durable Objects.
+2. Only after the network-security blocker above is resolved, create separate staging Cloudflare Worker resources: a new Worker name, a new KV namespace, and new Durable Object instances. Do not bind the production `SCAN_STATE` KV or production Durable Objects.
 3. Configure the staging Worker with the staging bot token, webhook secret, internal secret, and GitHub dispatch credential as required by the Worker configuration.
 4. Register the staging bot webhook only after the staging Worker is deployed and its health check passes.
 5. Test private-chat routing, scanner OTP/QR/cancel/clearall, Request Board parsing/archive/deduplication, Keyword Alert, Basic/VIP quotas, owner controls, and session transfer.
