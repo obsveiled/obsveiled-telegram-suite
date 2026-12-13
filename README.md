@@ -38,16 +38,16 @@ Username Scanner is intentionally excluded. It remains its own bot and repositor
 - [x] Personal settings, account transfer, archives, and Owner controls are restricted to private chats.
 - [x] Unified `/start` menu added for Public Link Scanner, Board Monitor, account, and membership.
 - [x] Root GitHub Actions workflow dispatch and CI checks added.
-- [x] Queue architecture and regression tests are being validated by the current GitHub Actions run; do not treat this repository as deployment-ready until it passes.
+- [x] Pull-queue regression suite passes on Python 3.12 and 3.13: 58 Board Monitor tests, 5 scanner Python tests, and 17 Worker JavaScript tests (80 distinct test cases; four CI jobs green).
 - [x] Isolated Wrangler config created with a placeholder KV namespace ID.
-- [x] Previous CI passed before the pull-queue refactor; the new queue implementation requires its own passing CI run.
+- [x] Queue refactor CI passed on the current main commit: https://github.com/obsveiled/obsveiled-telegram-suite/actions/runs/49106054521.
 - [ ] Deploy and test the Board Monitor adapter on a persistent host with durable storage.
 - [ ] Create new Cloudflare KV/DO resources and configure secrets.
 - [ ] Test the entire flow with a separate staging bot token.
 - [x] Define the initial account policy: shared Telegram ID, Board Monitor Basic/VIP, and separate Public Link Scanner quota.
 - [ ] Production cutover with rollback.
 
-**Not ready for Cloudflare deployment.** No production webhook, production Worker, existing source repository, or live bot configuration has been changed.
+**Not ready for staging or production deployment yet.** CI is green, but real-host persistence/resource checks, staging Telegram routing, session transfer, and end-to-end behavior still require verification. No production webhook, production Worker, existing source repository, or live bot configuration has been changed.
 
 ## Next documents
 
