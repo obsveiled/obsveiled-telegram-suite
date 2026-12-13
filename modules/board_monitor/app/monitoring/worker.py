@@ -1,0 +1,471 @@
+"""Live MTProto event worker for Request Board and Keyword Alert modules."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import json
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from aiogram import Bot
+from aiogram.enums import ParseMode
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from sqlalchemy import select
+from telethon import TelegramClient, events
+from telethon.errors import FloodWaitError
+from telethon.sessions import StringSession
+
+from app.config import get_settings
+from app.database import (
+    MonitoringIdentity,
+    NotificationDestination,
+    RequestBoard,
+    WorkerHeartbeat,
+    get_session_factory,
+    init_database,
+    close_database,
+)
+from app.keyword_alert.service import (
+    claim_alert_delivery,
+    find_keyword_matches,
+    release_alert_delivery,
+)
+from app.request_board.archive_service import process_board_snapshot
+from app.request_board.parser import parse_masterpoll_entries
+from app.session_vault import load_monitoring_session
+from app.plan_service import get_effective_plan, get_plan
+from app.template_service import ensure_default_templates, render_message
+
+logger = logging.getLogger("board_monitor.worker")
+
+# Telethon may dispatch overlapping edit handlers. Serialize snapshot diffs per board
+# so two updates cannot read the same previous snapshot and archive duplicates.
+_board_locks: dict[int, asyncio.Lock] = {}
+_seed_retry_after: dict[int, float] = {}
+
+
+async def _write_worker_heartbeat(status: str, identity_count: int, error: str | None = None) -> None:
+    factory = get_session_factory()
+    async with factory() as session:
+        record = await session.get(WorkerHeartbeat, "mtproto")
+        if record is None:
+            record = WorkerHeartbeat(
+                worker_name="mtproto",
+                status=status,
+                active_identity_count=identity_count,
+                last_seen_at=datetime.now(timezone.utc),
+                last_error=error,
+            )
+            session.add(record)
+        else:
+            record.status = status
+            record.active_identity_count = identity_count
+            record.last_seen_at = datetime.now(timezone.utc)
+            record.last_error = error
+        await session.commit()
+
+
+def _format_time(value: datetime, timezone_name: str) -> str:
+    zone = ZoneInfo(timezone_name)
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=ZoneInfo("UTC"))
+    return value.astimezone(zone).strftime("%d-%m-%Y %H:%M:%S")
+
+
+async def _deliver_user_notification(
+    bot: Bot,
+    session,
+    owner_id: int,
+    text: str,
+    module: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> bool:
+    """Deliver only to destinations permitted by the user's current plan."""
+    plan_name = await get_effective_plan(session, owner_id)
+    plan = await get_plan(session, plan_name)
+    if module == "request_board" and not plan.request_board:
+        return False
+    if module == "keyword_alert" and not plan.keyword_alert:
+        return False
+
+    delivered = False
+    if plan.allow_dm:
+        try:
+            await bot.send_message(owner_id, text, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
+            delivered = True
+        except Exception:
+            logger.exception("DM notification failed (owner_id=%s)", owner_id)
+
+    destinations = list((await session.scalars(
+        select(NotificationDestination).where(
+            NotificationDestination.owner_id == owner_id,
+            NotificationDestination.is_active.is_(True),
+        )
+    )).all())
+    for destination in destinations:
+        permitted = (
+            destination.destination_type == "group" and plan.allow_groups
+        ) or (
+            destination.destination_type == "channel" and plan.allow_channels
+        )
+        if not permitted:
+            continue
+        try:
+            await bot.send_message(
+                destination.chat_id,
+                text,
+                parse_mode=ParseMode.HTML,
+                reply_markup=reply_markup,
+            )
+            delivered = True
+        except Exception:
+            logger.exception(
+                "Group/channel notification failed (owner_id=%s, destination_id=%s)",
+                owner_id, destination.id,
+            )
+    return delivered
+
+
+async def _message_url(event) -> str | None:
+    try:
+        chat = await event.get_chat()
+        username = getattr(chat, "username", None)
+    except Exception:
+        username = None
+    if username:
+        return f"https://t.me/{username}/{event.message.id}"
+    chat_id = event.chat_id
+    if chat_id is None:
+        return None
+    raw_id = str(chat_id)
+    internal_id = raw_id[4:] if raw_id.startswith("-100") else str(abs(chat_id))
+    return f"https://t.me/c/{internal_id}/{event.message.id}"
+
+
+async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
+    if event.chat_id is None or event.message is None:
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        boards = list((await session.scalars(
+            select(RequestBoard).where(
+                RequestBoard.chat_id == event.chat_id,
+                RequestBoard.message_id == event.message.id,
+                RequestBoard.monitoring_identity == identity_label,
+                RequestBoard.is_active.is_(True),
+            )
+        )).all())
+        for board in boards:
+            lock = _board_locks.setdefault(board.id, asyncio.Lock())
+            async with lock:
+                if board.last_snapshot_at is None:
+                    baseline = parse_masterpoll_entries(event.message.message)
+                    board.last_snapshot_json = json.dumps(baseline, ensure_ascii=False)
+                    board.last_snapshot_at = event.message.edit_date or datetime.now(timezone.utc)
+                    await session.commit()
+                    logger.warning(
+                        "Board baseline initialized on first edit; earlier changes may not be recoverable (board_id=%s)",
+                        board.id,
+                    )
+                    continue
+                result = await process_board_snapshot(
+                    session,
+                    board.id,
+                    event.message.message,
+                    event.message.id,
+                    event.message.edit_date or datetime.now(timezone.utc),
+                )
+                if result.archived_count == 0:
+                    continue
+                await ensure_default_templates(session)
+                for entry in result.new_entries:
+                    text = await render_message(session, "board_new_request", {
+                        "ID": board.owner_id,
+                        "NAME": "",
+                        "SURNAME": "",
+                        "NAMESURNAME": "pengguna",
+                        "USERNAME": "",
+                        "LANG": "",
+                        "DATE": "",
+                        "TIME": "",
+                        "WEEKDAY": "",
+                        "GROUPNAME": board.source_name,
+                        "PLAN": "Basic",
+                        "BOARD_NAME": board.source_name or str(board.message_id),
+                        "REQUEST_TEXT": entry[:2400],
+                        "EVENT_TIME": _format_time(
+                            event.message.edit_date or datetime.now(timezone.utc),
+                            get_settings().timezone,
+                        ),
+                    })
+                    await _deliver_user_notification(
+                        bot, session, board.owner_id, text, "request_board"
+                    )
+
+
+async def _seed_new_board_snapshots(client: TelegramClient, identity_label: str) -> None:
+    """Capture a baseline for newly registered boards without archiving old entries."""
+    factory = get_session_factory()
+    async with factory() as session:
+        boards = list((await session.scalars(
+            select(RequestBoard).where(
+                RequestBoard.monitoring_identity == identity_label,
+                RequestBoard.is_active.is_(True),
+                RequestBoard.last_snapshot_at.is_(None),
+            )
+        )).all())
+        loop = asyncio.get_running_loop()
+        for board in boards:
+            if loop.time() < _seed_retry_after.get(board.id, 0):
+                continue
+            try:
+                message = await client.get_messages(board.chat_id, ids=board.message_id)
+                if message is None:
+                    _seed_retry_after[board.id] = loop.time() + 60
+                    logger.warning(
+                        "Board baseline unavailable (board_id=%s, chat_id=%s, message_id=%s)",
+                        board.id, board.chat_id, board.message_id,
+                    )
+                    continue
+                entries = parse_masterpoll_entries(message.message)
+                board.last_snapshot_json = json.dumps(entries, ensure_ascii=False)
+                board.last_snapshot_at = message.date or datetime.now(timezone.utc)
+                await session.commit()
+                _seed_retry_after.pop(board.id, None)
+                logger.info("Board baseline captured (board_id=%s, entries=%s)", board.id, len(entries))
+            except FloodWaitError as exc:
+                await session.rollback()
+                _seed_retry_after[board.id] = loop.time() + max(30, exc.seconds)
+                logger.warning(
+                    "FloodWait while seeding board_id=%s; retrying after %s seconds",
+                    board.id, exc.seconds,
+                )
+            except Exception:
+                await session.rollback()
+                _seed_retry_after[board.id] = loop.time() + 60
+                logger.exception("Could not capture board baseline (board_id=%s)", board.id)
+
+
+async def _seed_loop(client: TelegramClient, identity_label: str) -> None:
+    """Discover boards added while this worker process is already running."""
+    while True:
+        await _seed_new_board_snapshots(client, identity_label)
+        await asyncio.sleep(5)
+
+
+async def _handle_new_message(bot: Bot, identity_label: str, event) -> None:
+    if event.chat_id is None or event.message is None:
+        return
+    message_text = event.message.message or ""
+    if not message_text:
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        matches = await find_keyword_matches(
+            session, event.chat_id, message_text, monitoring_identity=identity_label
+        )
+        if not matches:
+            return
+        await ensure_default_templates(session)
+        url = await _message_url(event)
+        keyboard = (
+            InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="🔎 Lihat pesan asli", url=url)
+            ]])
+            if url else None
+        )
+        message_time = _format_time(event.message.date, get_settings().timezone)
+        for match in matches:
+            claimed = await claim_alert_delivery(
+                session, match, event.chat_id, event.message.id
+            )
+            if not claimed:
+                continue
+            try:
+                text = await render_message(session, "keyword_alert", {
+                    "ID": match.owner_id,
+                    "NAME": "",
+                    "SURNAME": "",
+                    "NAMESURNAME": "pengguna",
+                    "USERNAME": "",
+                    "LANG": "",
+                    "DATE": "",
+                    "TIME": "",
+                    "WEEKDAY": "",
+                    "GROUPNAME": match.source_title,
+                    "PLAN": "Basic",
+                    "KEYWORD": match.keyword,
+                    "SOURCE_NAME": match.source_title,
+                    "MESSAGE_TIME": message_time,
+                    "MESSAGE_TEXT": message_text[:2400],
+                })
+                delivered = await _deliver_user_notification(
+                    bot, session, match.owner_id, text, "keyword_alert", keyboard
+                )
+                if not delivered:
+                    await release_alert_delivery(
+                        session, match, event.chat_id, event.message.id
+                    )
+            except Exception:
+                await release_alert_delivery(
+                    session, match, event.chat_id, event.message.id
+                )
+                logger.exception(
+                    "Keyword alert delivery failed (owner_id=%s, rule_id=%s)",
+                    match.owner_id,
+                    match.rule_id,
+                )
+
+
+async def run_worker(manage_database: bool = True) -> None:
+    """Maintain a live client for every active system or seller monitoring identity."""
+    settings = get_settings()
+    if not settings.bot_token:
+        raise RuntimeError("BOT_TOKEN belum diatur.")
+    if not settings.api_id or not settings.api_hash:
+        raise RuntimeError("API_ID dan API_HASH belum diatur.")
+
+    if manage_database:
+        await init_database()
+    bot = Bot(token=settings.bot_token)
+    factory = get_session_factory()
+    clients: dict[int, TelegramClient] = {}
+    run_tasks: dict[int, asyncio.Task] = {}
+    seed_tasks: dict[int, asyncio.Task] = {}
+    retry_after: dict[int, float] = {}
+    last_heartbeat = 0.0
+    loop = asyncio.get_running_loop()
+
+    async def stop_identity(identity_id: int) -> None:
+        client = clients.pop(identity_id, None)
+        seed_task = seed_tasks.pop(identity_id, None)
+        run_task = run_tasks.pop(identity_id, None)
+        if seed_task is not None:
+            seed_task.cancel()
+            await asyncio.gather(seed_task, return_exceptions=True)
+        if client is not None:
+            await client.disconnect()
+        if run_task is not None:
+            if not run_task.done():
+                run_task.cancel()
+            await asyncio.gather(run_task, return_exceptions=True)
+
+    async def start_identity(identity_id: int, label: str, owner_id: int | None) -> None:
+        async with factory() as session:
+            session_string = await load_monitoring_session(
+                session, identity_id, requesting_owner_id=owner_id
+            )
+        client = TelegramClient(
+            StringSession(session_string), settings.api_id, settings.api_hash
+        )
+        try:
+            await client.connect()
+            if not await client.is_user_authorized():
+                raise RuntimeError(f"Monitoring identity '{label}' belum terotorisasi.")
+
+            client.add_event_handler(
+                lambda event, b=bot, identity=label: _handle_new_message(b, identity, event),
+                events.NewMessage(incoming=True),
+            )
+            client.add_event_handler(
+                lambda event, b=bot, identity=label: _handle_board_edit(b, identity, event),
+                events.MessageEdited(),
+            )
+        except Exception:
+            await client.disconnect()
+            raise
+        clients[identity_id] = client
+        # One task performs the initial baseline and then periodic discovery; no duplicate seeding.
+        seed_tasks[identity_id] = asyncio.create_task(_seed_loop(client, label))
+        run_tasks[identity_id] = asyncio.create_task(client.run_until_disconnected())
+        logger.info("Monitoring identity '%s' connected.", label)
+
+    try:
+        while True:
+            async with factory() as session:
+                identities = list((await session.scalars(
+                    select(MonitoringIdentity).where(MonitoringIdentity.is_active.is_(True))
+                )).all())
+                identity_data = [(item.id, item.label, item.owner_id) for item in identities]
+            active_ids = {item[0] for item in identity_data}
+
+            # Stop clients whose identity was disabled or removed.
+            for identity_id in list(clients):
+                if identity_id not in active_ids:
+                    logger.info("Monitoring identity id=%s was disabled; disconnecting.", identity_id)
+                    await stop_identity(identity_id)
+                    retry_after.pop(identity_id, None)
+
+            # Detect disconnected clients and retry with a backoff.
+            for identity_id, task in list(run_tasks.items()):
+                if task.done():
+                    try:
+                        task.result()
+                        logger.warning("Monitoring identity id=%s disconnected.", identity_id)
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:
+                        logger.exception("Monitoring identity id=%s stopped unexpectedly.", identity_id)
+                    await stop_identity(identity_id)
+                    retry_after[identity_id] = loop.time() + 30
+
+            # Connect identities added while the worker is already running.
+            for identity_id, label, owner_id in identity_data:
+                if identity_id in clients or loop.time() < retry_after.get(identity_id, 0):
+                    continue
+                try:
+                    await start_identity(identity_id, label, owner_id)
+                    retry_after.pop(identity_id, None)
+                except FloodWaitError as exc:
+                    retry_after[identity_id] = loop.time() + max(30, exc.seconds)
+                    logger.warning(
+                        "FloodWait while connecting identity '%s'; retrying after %s seconds.",
+                        label, exc.seconds,
+                    )
+                except Exception:
+                    retry_after[identity_id] = loop.time() + 60
+                    logger.exception("Could not connect monitoring identity '%s'.", label)
+
+            # Keep baseline discovery alive if a transient database issue stopped its task.
+            for identity_id, task in list(seed_tasks.items()):
+                if task.done() and identity_id in clients:
+                    try:
+                        task.result()
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:
+                        logger.exception("Board baseline task failed for identity id=%s.", identity_id)
+                    client = clients[identity_id]
+                    label = next((item[1] for item in identity_data if item[0] == identity_id), None)
+                    if label:
+                        seed_tasks[identity_id] = asyncio.create_task(_seed_loop(client, label))
+
+            if loop.time() - last_heartbeat >= 30:
+                status = "online" if clients else "offline"
+                error = None if clients else "no_active_identity"
+                await _write_worker_heartbeat(status, len(clients), error)
+                last_heartbeat = loop.time()
+
+            await asyncio.sleep(10)
+    except Exception as exc:
+        await _write_worker_heartbeat("error", len(clients), type(exc).__name__)
+        raise
+    finally:
+        for identity_id in list(clients):
+            await stop_identity(identity_id)
+        await _write_worker_heartbeat("offline", 0)
+        await bot.session.close()
+        if manage_database:
+            await close_database()
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=getattr(logging, get_settings().log_level.upper(), logging.INFO),
+        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    )
+    asyncio.run(run_worker())
+
+
+if __name__ == "__main__":
+    main()
