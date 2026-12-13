@@ -112,6 +112,8 @@ async def grant_vip(
         current.starts_at = now
         current.expires_at = expires_at
         current.granted_by = owner_id
+        # A renewed subscription must receive its own future expiry notice.
+        current.expired_notified_at = None
     await session.commit()
     await session.refresh(current)
     return current
