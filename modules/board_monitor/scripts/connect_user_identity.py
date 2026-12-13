@@ -75,14 +75,21 @@ async def create_session(api_id: int, api_hash: str) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--token", required=True, help="Token sekali pakai dari bot")
+    parser.add_argument(
+        "--token",
+        help="Token sekali pakai dari bot (jika dihilangkan, akan diminta secara tersembunyi)",
+    )
     parser.add_argument("--public-key", required=True, type=Path, help="File PEM dari bot")
     args = parser.parse_args()
+
+    token = (args.token or getpass.getpass("Token sekali pakai dari bot (input disembunyikan): ")).strip()
+    if not token:
+        raise ValueError("Token sekali pakai wajib diisi.")
 
     api_id = int(input("API_ID dari my.telegram.org: ").strip())
     api_hash = getpass.getpass("API_HASH dari my.telegram.org: ").strip()
     session_string = asyncio.run(create_session(api_id, api_hash))
-    payload = encrypt_payload(args.public_key, args.token, session_string)
+    payload = encrypt_payload(args.public_key, token, session_string)
     output = Path("board_monitor_encrypted_transfer.txt")
     output.write_text(payload, encoding="utf-8")
     try:
