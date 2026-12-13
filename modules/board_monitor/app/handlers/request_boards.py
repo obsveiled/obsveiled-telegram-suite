@@ -13,6 +13,7 @@ from sqlalchemy import func, or_, select
 
 from app.database import MonitoringIdentity, RequestBoard, RequestEntry, get_session_factory
 from app.plan_service import get_effective_plan, get_plan
+from app.template_service import ensure_default_templates, render_message
 
 router = Router(name="request_boards")
 PUBLIC_LINK = re.compile(r"(?:https?://)?t\.me/([A-Za-z0-9_]+)/([0-9]+)")
@@ -82,11 +83,14 @@ async def receive_board_link(message: Message, state: FSMContext) -> None:
             RequestBoard.is_active.is_(True),
         ))
         if active_count >= plan.max_boards:
+            await ensure_default_templates(session)
+            limit_text = await render_message(session, "usage_limit", {
+                "PLAN": plan_name.upper(),
+                "CURRENT_COUNT": active_count,
+                "USAGE_LIMIT": plan.max_boards,
+            })
             await state.clear()
-            await message.answer(
-                f"⚠️ Batas Request Board paket {plan_name.upper()} sudah tercapai "
-                f"({active_count}/{plan.max_boards})."
-            )
+            await message.answer(limit_text, parse_mode="HTML")
             return
         identities = list((await session.scalars(select(MonitoringIdentity).where(
             MonitoringIdentity.is_active.is_(True),
@@ -163,8 +167,16 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
             RequestBoard.is_active.is_(True),
         ))
         if active_count >= plan.max_boards:
+            await ensure_default_templates(session)
+            limit_text = await render_message(session, "usage_limit", {
+                "PLAN": plan_name.upper(),
+                "CURRENT_COUNT": active_count,
+                "USAGE_LIMIT": plan.max_boards,
+            })
             await state.clear()
-            await callback.answer("Kuota Request Board sudah penuh.", show_alert=True)
+            if callback.message:
+                await callback.message.answer(limit_text, parse_mode="HTML")
+            await callback.answer()
             return
         existing = await session.scalar(select(RequestBoard).where(
             RequestBoard.owner_id == user.id,
@@ -185,16 +197,18 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
         session.add(board)
         await session.commit()
         await session.refresh(board)
+        await ensure_default_templates(session)
+        confirmation = await render_message(session, "board_added", {
+            "BOARD_NAME": source_name,
+            "BOARD_ID": board.id,
+            "MESSAGE_ID": message_id,
+            "MONITORING_ACCOUNT": "System" if identity.identity_type == "system" else "Akun pribadi",
+        })
 
     await state.clear()
     if callback.message:
         await callback.message.answer(
-            "✅ <b>Request Board berhasil ditambahkan!</b>\n"
-            f"ID: <code>{board.id}</code>\n"
-            f"Sumber: <b>{html.escape(source_name)}</b>\n"
-            f"Akun pemantau: <b>{'System' if identity.identity_type == 'system' else 'Akun pribadi'}</b>\n"
-            f"Pesan: <code>{message_id}</code>\n\n"
-            "Worker akan mengambil snapshot awal lalu memantau perubahan berikutnya.",
+            confirmation + "\\n\\nWorker akan mengambil snapshot awal lalu memantau perubahan berikutnya.",
             parse_mode="HTML",
         )
     await callback.answer("Board ditambahkan.")
