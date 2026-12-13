@@ -22,6 +22,7 @@ from telethon.errors import (
     SessionPasswordNeededError,
 )
 from telethon.sessions import StringSession
+from app.ownership import admined_public_channel_ownership
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("scanner")
@@ -582,7 +583,7 @@ async def scan_account(chat_id):
             # GetAdminedPublicChannelsRequest already limits this result to
             # public channels administered by the authenticated account.
             # Keep both creator-owned and admin-managed channels.
-            ownership = "creator" if getattr(entity, "creator", False) else "admin"
+            ownership = admined_public_channel_ownership(entity)
             add(
                 "owned_public",
                 entity_url(entity),
