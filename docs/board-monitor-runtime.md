@@ -27,6 +27,8 @@ The runtime starts:
 - Persistent Telethon monitoring worker.
 - VIP expiry and daily digest background notifiers inside the adapter.
 
+All personal configuration and data views are private-chat only: account/membership, Request Board, Keyword Alert, notification destinations, monitoring-account transfer, and Owner controls. Groups/channels are destinations for permitted outbound notifications, not places to manage personal settings.
+
 It does **not** start aiogram polling and does **not** register or delete the Telegram webhook. Cloudflare Worker is the only Telegram update ingress.
 
 Conversation form state (aiogram FSM) is stored in the SQL database, so an ordinary service restart does not erase an in-progress multi-step setup. This depends on the database itself being on durable storage and available after restart.
