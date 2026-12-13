@@ -14,7 +14,7 @@ The integrated bot has exactly one Telegram Bot API webhook: the Cloudflare Work
 
 Scanner-specific commands: `/scan`, `/clearall`, `/resend`, and `/id`. `/cancel` is routed to the scanner when a scan is active. Plain text is routed to the scanner only while its login phase expects a phone number, OTP, or 2FA input (including the brief startup phase); once scanning is busy, ordinary text can go to Board Monitor. QR selection callbacks beginning with `scan_mode:` are also handled by the scanner. Other callbacks and commands go to Board Monitor.
 
-Each user is limited to five scans in a rolling 60-minute window, with one active scan at a time. The initial reservation allows up to 60 minutes for GitHub Actions to claim a queued job; heartbeats then renew the lease and KV routing pointers. A queued workflow is not marked stale while its one-time dispatch key remains present.
+Each user is limited to five scans in a rolling 60-minute window, with one active scan at a time. The initial reservation allows up to 60 minutes for GitHub Actions to claim a queued job; heartbeats then renew the lease and KV routing pointers. A queued workflow is not marked stale while its one-time dispatch key remains present. After a runner claims the job, a missing heartbeat for three minutes marks that claimed request stale; a live heartbeat is checked more strictly.
 
 All other updates are forwarded to `BOARD_MONITOR_WEBHOOK_URL` using the `x-suite-internal-secret` header.
 
