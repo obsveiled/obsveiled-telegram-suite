@@ -1010,7 +1010,7 @@ export class BoardMonitorQueue {
     if (url.pathname === "/ack") {
       const key = String(body.key || "");
       const leaseToken = String(body.lease_token || "");
-      if (!/^item:\\d{16}$/.test(key) || !leaseToken) {
+      if (!/^item:\d{16}$/.test(key) || !leaseToken) {
         return json({ error: "invalid_ack" }, 400);
       }
       const acked = await this.ctx.storage.transaction(async (txn) => {
