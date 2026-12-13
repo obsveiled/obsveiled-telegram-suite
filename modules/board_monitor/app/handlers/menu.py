@@ -159,7 +159,7 @@ async def show_account(callback: CallbackQuery) -> None:
             "<b>👤 Akun Saya</b>\n\n"
             f"Nama: {name or '-'}\n"
             f"Telegram ID: <code>{callback.from_user.id}</code>\n"
-            f"Username: @{callback.from_user.username if callback.from_user.username else '-'}\n"
+            f"Username: {username}\n"
             f"Membership: <b>{plan}</b>",
             parse_mode="HTML",
             reply_markup=_back_keyboard(),
