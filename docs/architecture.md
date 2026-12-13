@@ -35,7 +35,7 @@ Preserve the existing Board Monitor rules:
 - VIP: up to 15 active boards; group/channel delivery enabled.
 - Owner-editable benefits and message templates remain configurable through the bot.
 
-Do not automatically impose Board Monitor membership restrictions on Public Link Scanner unless an explicit product decision is made.
+Current policy: Basic/VIP entitlements apply to Board Monitor only. Public Link Scanner remains available independently with a limit of five scans per rolling 60 minutes and one active scan per Telegram user. Both modules identify the same Telegram account by its numeric Telegram user ID, but their quota and membership persistence are intentionally separate. Do not change this policy without an explicit product decision.
 
 ## Reliability and security
 
