@@ -814,3 +814,54 @@ test("Worker protects queue claim and acknowledgement endpoints with the queue s
   }), env);
   assert.equal(response.status, 403);
 });
+
+
+test("Board Monitor queue dead-letters poison updates without retaining message content", async () => {
+  const { ctx, storage } = makeContext();
+  const queue = new BoardMonitorQueue(ctx, {});
+  await queue.fetch(new Request("https://queue.test/enqueue", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      update: { update_id: 9010, message: { text: "private content must not enter dead letter" } },
+    }),
+  }));
+
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const response = await queue.fetch(new Request("https://queue.test/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ lease_seconds: 30 }),
+    }));
+    const result = await response.json();
+    assert.equal(result.item.attempts, attempt + 1);
+    const stored = storage.values.get(result.item.key);
+    stored.lease_until = Date.now() - 1;
+    storage.values.set(result.item.key, stored);
+  }
+
+  const exhausted = await queue.fetch(new Request("https://queue.test/claim", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  }));
+  assert.deepEqual(await exhausted.json(), { item: null, discarded: true });
+
+  const dead = await queue.fetch(new Request("https://queue.test/dead", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  }));
+  const deadBody = await dead.json();
+  assert.equal(deadBody.items.length, 1);
+  assert.equal(deadBody.items[0].update_id, 9010);
+  assert.equal(deadBody.items[0].attempts, 20);
+  assert.equal(JSON.stringify(deadBody).includes("private content"), false);
+
+  const stats = await queue.fetch(new Request("https://queue.test/stats", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  }));
+  assert.deepEqual(await stats.json(), { pending: 0, dead_lettered: 1 });
+});
