@@ -35,9 +35,9 @@ Username Scanner is intentionally excluded. It remains its own bot and repositor
 - [x] Private Board Monitor webhook adapter and persistent runtime entry point added.
 - [x] Unified `/start` menu added for Public Link Scanner, Board Monitor, account, and membership.
 - [x] Root GitHub Actions workflow dispatch and CI checks added.
-- [x] CI passes on Python 3.12 and 3.13: 52 Board Monitor tests, 5 Public Link Scanner Python tests, and 11 Cloudflare Worker JavaScript tests per matrix run.
+- [x] CI passes on Python 3.12 and 3.13: 53 Board Monitor tests, 5 Public Link Scanner Python tests, and 11 Cloudflare Worker JavaScript tests per matrix run.
 - [x] Isolated Wrangler config created with a placeholder KV namespace ID.
-- [x] Verify latest CI after the most recent routing, lease-recovery, plan-enforcement, and security changes ([run 49085921235](https://github.com/obsveiled/obsveiled-telegram-suite/actions/runs/49085307007)).
+- [x] Verify latest CI after the most recent routing, lease-recovery, plan-enforcement, and security changes ([run 49086383918](https://github.com/obsveiled/obsveiled-telegram-suite/actions/runs/49085307007)).
 - [ ] Deploy and test the Board Monitor adapter on a persistent host with durable storage.
 - [ ] Create new Cloudflare KV/DO resources and configure secrets.
 - [ ] Test the entire flow with a separate staging bot token.
