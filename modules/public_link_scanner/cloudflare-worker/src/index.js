@@ -539,7 +539,7 @@ async function processUpdate(update, env) {
     const activeRequest = await env.SCAN_STATE.get(`active:${chatId}`);
     const text = typeof message?.text === "string" ? message.text.trim() : "";
     const commandName = (text.split(/\s+/, 1)[0] || "").split("@")[0];
-    const scannerCommands = new Set(["/scan", "/clearall", "/resend", "/id"]);
+    const scannerCommands = new Set(["/scan", "/clearall", "/cancel", "/resend", "/id"]);
     let scannerAcceptsText = false;
     if (activeRequest) {
       try {
