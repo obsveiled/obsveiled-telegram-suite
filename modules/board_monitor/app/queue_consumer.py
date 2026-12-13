@@ -51,7 +51,7 @@ async def run_queue_consumer(stop_event: asyncio.Event) -> None:
                     raise RuntimeError("Queue lease expired before acknowledgement")
             except asyncio.CancelledError:
                 raise
-            except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError, KeyError, ValueError) as exc:
+            except Exception as exc:
                 # Never log Telegram update bodies, queue tokens, or user messages.
                 logger.error("Queue consumer cycle failed (%s); retrying.", type(exc).__name__)
                 try:
