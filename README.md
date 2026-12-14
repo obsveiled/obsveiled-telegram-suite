@@ -39,7 +39,7 @@ Username Scanner is intentionally excluded. It remains its own bot and repositor
 - [x] Unified `/start` menu added for Public Link Scanner, Board Monitor, account, and membership.
 - [x] Group & Channel Manager added as a separate module: member-only lists, pagination, per-item confirmation, and fresh membership validation before Leave (real-account staging test still pending).
 - [x] Root GitHub Actions workflow dispatch and CI checks added.
-- [x] Pull-queue regression suite passes on Python 3.12 and 3.13: 58 Board Monitor tests, 5 scanner Python tests, and 17 Worker JavaScript tests (80 distinct test cases; four CI jobs green).
+- [x] Integration CI passes on Python 3.12 and 3.13: 64 Board Monitor tests, 5 scanner Python tests, and 17 Worker JavaScript tests (86 distinct test cases; four CI jobs green).
 - [x] Isolated Wrangler config created with a placeholder KV namespace ID.
 - [x] Queue refactor CI passed on the current main commit: https://github.com/obsveiled/obsveiled-telegram-suite/actions/runs/49106054521.
 - [ ] Deploy and test the Board Monitor adapter on a persistent host with durable storage.
