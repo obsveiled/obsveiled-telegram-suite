@@ -3,11 +3,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from sqlalchemy import select
 from telethon import TelegramClient, utils
-from telethon.errors import FloodWaitError
 from telethon.sessions import StringSession
 from telethon.tl.types import Channel, Chat
-from sqlalchemy import select
 
 from app.config import get_settings
 from app.database import MonitoringIdentity, get_session_factory
@@ -36,14 +35,28 @@ def classify_member_dialog(dialog) -> str | None:
             return "groups"
         return None
     if isinstance(entity, Chat):
-        if getattr(entity, "left", False) or getattr(entity, "kicked", False):
-            return None
-        if getattr(entity, "creator", False):
-            return None
-        if getattr(entity, "admin_rights", None) is not None:
+        if (
+            getattr(entity, "left", False)
+            or getattr(entity, "kicked", False)
+            or getattr(entity, "creator", False)
+            or getattr(entity, "admin_rights", None) is not None
+        ):
             return None
         return "groups"
     return None
+
+
+def _to_member_dialog(dialog) -> MemberDialog | None:
+    kind = classify_member_dialog(dialog)
+    if kind is None:
+        return None
+    entity = dialog.entity
+    return MemberDialog(
+        peer_id=utils.get_peer_id(entity),
+        title=(dialog.title or getattr(entity, "title", "") or "Tanpa nama")[:256],
+        kind=kind,
+        username=getattr(entity, "username", None),
+    )
 
 
 async def _open_owner_client(owner_id: int) -> TelegramClient:
@@ -83,18 +96,24 @@ async def list_member_dialogs(owner_id: int, kind: str) -> list[MemberDialog]:
     try:
         results: list[MemberDialog] = []
         async for dialog in client.iter_dialogs():
-            dialog_kind = classify_member_dialog(dialog)
-            if dialog_kind != kind:
-                continue
-            entity = dialog.entity
-            results.append(MemberDialog(
-                peer_id=utils.get_peer_id(entity),
-                title=(dialog.title or getattr(entity, "title", "") or "Tanpa nama")[:256],
-                kind=dialog_kind,
-                username=getattr(entity, "username", None),
-            ))
+            item = _to_member_dialog(dialog)
+            if item is not None and item.kind == kind:
+                results.append(item)
         results.sort(key=lambda item: item.title.casefold())
         return results
+    finally:
+        await client.disconnect()
+
+
+async def find_member_dialog(owner_id: int, peer_id: int) -> MemberDialog | None:
+    """Find one target and verify that it is still a regular-member dialog."""
+    client = await _open_owner_client(owner_id)
+    try:
+        async for dialog in client.iter_dialogs():
+            if utils.get_peer_id(dialog.entity) != peer_id:
+                continue
+            return _to_member_dialog(dialog)
+        return None
     finally:
         await client.disconnect()
 
@@ -106,11 +125,13 @@ async def leave_member_dialog(owner_id: int, peer_id: int) -> str:
         async for dialog in client.iter_dialogs():
             if utils.get_peer_id(dialog.entity) != peer_id:
                 continue
-            if classify_member_dialog(dialog) is None:
-                raise PermissionError("Hanya grup/channel dengan status member biasa yang bisa dikelola di sini.")
-            title = dialog.title or getattr(dialog.entity, "title", "") or "Tanpa nama"
+            item = _to_member_dialog(dialog)
+            if item is None:
+                raise PermissionError(
+                    "Hanya grup/channel dengan status member biasa yang bisa dikelola di sini."
+                )
             await client.delete_dialog(dialog.entity)
-            return title[:256]
+            return item.title
         raise LookupError("Grup/channel tidak ditemukan di daftar terbaru. Muat ulang daftar.")
     finally:
         await client.disconnect()
