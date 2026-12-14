@@ -9,7 +9,11 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from telethon.errors import FloodWaitError
 
-from app.group_channel_manager.service import leave_member_dialog, list_member_dialogs
+from app.group_channel_manager.service import (
+    find_member_dialog,
+    leave_member_dialog,
+    list_member_dialogs,
+)
 
 router = Router(name="group_channel_manager")
 logger = logging.getLogger("group_channel_manager.handlers")
@@ -146,12 +150,12 @@ async def show_item(callback: CallbackQuery) -> None:
     if not _private_callback(callback):
         await callback.answer("Gunakan menu ini melalui chat pribadi bot.", show_alert=True)
         return
-    raw = (callback.data or "").split(":", 2)[2]
     try:
-        peer_id = int(raw)
-        matches = [item for kind in ("groups", "channels")
-                   for item in await list_member_dialogs(callback.from_user.id, kind)
-                   if item.peer_id == peer_id]
+        peer_id = int((callback.data or "").split(":", 2)[2])
+        item = await find_member_dialog(callback.from_user.id, peer_id)
+    except FloodWaitError as exc:
+        await callback.answer(f"Telegram meminta jeda {exc.seconds} detik.", show_alert=True)
+        return
     except LookupError as exc:
         await callback.answer(str(exc), show_alert=True)
         return
@@ -159,18 +163,17 @@ async def show_item(callback: CallbackQuery) -> None:
         logger.error("Could not inspect peer for owner %s: %s", callback.from_user.id, type(exc).__name__)
         await callback.answer("Tidak dapat memuat detail. Coba refresh daftar.", show_alert=True)
         return
-    if not matches:
+    if item is None:
         await callback.answer("Item sudah tidak tersedia atau bukan member biasa.", show_alert=True)
         return
-    item = matches[0]
     kind_label = "Group" if item.kind == "groups" else "Channel"
-    username = f"\nUsername: @{html.escape(item.username)}" if item.username else ""
+    username = f"\\nUsername: @{html.escape(item.username)}" if item.username else ""
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🚪 Leave", callback_data=f"gcm:confirm:{peer_id}")],
         [InlineKeyboardButton(text="↩️ Kembali", callback_data=f"gcm:list:{item.kind}:0")],
     ])
     await callback.message.answer(
-        f"<b>{kind_label}</b>\n\nNama: {html.escape(item.title)}{username}\n\n"
+        f"<b>{kind_label}</b>\\n\\nNama: {html.escape(item.title)}{username}\\n\\n"
         "Keluar dari tempat ini? Bot akan meminta konfirmasi sekali lagi sebelum menjalankan Leave.",
         parse_mode="HTML", reply_markup=keyboard,
     )
@@ -182,14 +185,19 @@ async def confirm_leave_prompt(callback: CallbackQuery) -> None:
     if not _private_callback(callback):
         await callback.answer("Gunakan menu ini melalui chat pribadi bot.", show_alert=True)
         return
-    raw = (callback.data or "").split(":", 2)[2]
     try:
-        peer_id = int(raw)
-        item = next((item for kind in ("groups", "channels")
-                     for item in await list_member_dialogs(callback.from_user.id, kind)
-                     if item.peer_id == peer_id), None)
-    except Exception:
-        item = None
+        peer_id = int((callback.data or "").split(":", 2)[2])
+        item = await find_member_dialog(callback.from_user.id, peer_id)
+    except FloodWaitError as exc:
+        await callback.answer(f"Telegram meminta jeda {exc.seconds} detik.", show_alert=True)
+        return
+    except LookupError as exc:
+        await callback.answer(str(exc), show_alert=True)
+        return
+    except Exception as exc:
+        logger.error("Could not verify leave target for owner %s: %s", callback.from_user.id, type(exc).__name__)
+        await callback.answer("Tidak dapat memverifikasi item. Muat ulang daftar.", show_alert=True)
+        return
     if item is None:
         await callback.answer("Item tidak ditemukan atau status keanggotaannya berubah.", show_alert=True)
         return
@@ -198,7 +206,7 @@ async def confirm_leave_prompt(callback: CallbackQuery) -> None:
         [InlineKeyboardButton(text="Batal", callback_data=f"gcm:item:{peer_id}")],
     ])
     await callback.message.answer(
-        f"<b>Konfirmasi Leave</b>\n\nKamu akan keluar dari:\n<b>{html.escape(item.title)}</b>\n\n"
+        f"<b>Konfirmasi Leave</b>\\n\\nKamu akan keluar dari:\\n<b>{html.escape(item.title)}</b>\\n\\n"
         "Tindakan ini dilakukan oleh akun Telegram yang terhubung dan tidak dapat dibatalkan oleh bot.",
         parse_mode="HTML", reply_markup=keyboard,
     )
