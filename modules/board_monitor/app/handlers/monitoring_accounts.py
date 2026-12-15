@@ -13,7 +13,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import select
 from telethon import TelegramClient
-from telethon.errors import PhoneCodeExpiredError, PhoneCodeInvalidError, SessionPasswordNeededError
+from telethon.errors import PasswordHashInvalidError, PhoneCodeExpiredError, PhoneCodeInvalidError, SessionPasswordNeededError
 from telethon.sessions import StringSession
 
 from app.config import get_settings
@@ -219,8 +219,19 @@ async def receive_code(message: Message, state: FSMContext) -> None:
         # can retry without requesting a new OTP (which invalidates the old one).
         await message.answer("⚠️ Kode OTP tidak cocok. Kirim ulang kode terbaru yang Telegram kirim. Jangan minta kode baru dulu.")
     except PhoneCodeExpiredError:
-        await _cancel_login(message.from_user.id, state)
-        await message.answer("⌛ Kode OTP memang sudah kedaluwarsa. Kirim /connect_telegram untuk meminta kode baru.")
+        # Request a fresh code on the same connected client and replace the old hash.
+        try:
+            sent = await client.send_code_request(data["phone"])
+            await state.update_data(phone_code_hash=sent.phone_code_hash)
+            await state.set_state(TelegramConnect.code)
+            await message.answer(
+                "⌛ Kode sebelumnya sudah tidak berlaku. Telegram sudah diminta mengirim kode baru. "
+                "Kirim kode TERBARU yang baru diterima."
+            )
+        except Exception as exc:
+            logger.warning("Telegram OTP refresh failed: %s", type(exc).__name__)
+            await _cancel_login(message.from_user.id, state)
+            await message.answer("⚠️ Kode kedaluwarsa dan Telegram tidak bisa mengirim kode baru. Kirim /connect_telegram untuk mulai ulang.")
     except Exception as exc:
         logger.warning("Telegram OTP sign-in failed: %s", type(exc).__name__)
         await _cancel_login(message.from_user.id, state)
@@ -243,10 +254,13 @@ async def receive_2fa_password(message: Message, state: FSMContext) -> None:
             raise RuntimeError("Login session expired.")
         await client.sign_in(password=password)
         await _save_client(message.from_user.id, client, message, state)
+    except PasswordHashInvalidError:
+        await state.set_state(TelegramConnect.password)
+        await message.answer("⚠️ Password 2FA tidak cocok. Coba kirim password 2FA lagi.")
     except Exception as exc:
         logger.warning("Telegram 2FA sign-in failed: %s", type(exc).__name__)
         await _cancel_login(message.from_user.id, state)
-        await message.answer("⚠️ Password 2FA salah atau login gagal. Kirim /connect_telegram untuk mulai ulang.")
+        await message.answer("⚠️ Login 2FA gagal karena kendala Telegram. Kirim /connect_telegram untuk mulai ulang.")
 
 
 @router.message(Command("cancel_connect"))
