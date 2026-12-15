@@ -185,25 +185,29 @@ async def receive_phone(message: Message, state: FSMContext) -> None:
     try:
         sent = await client.send_code_request(phone)
         timeout = max(0, int(sent.timeout or 0))
+        delivery = type(sent.type).__name__
         await state.update_data(
             phone=phone,
             phone_code_hash=sent.phone_code_hash,
             resend_after=time.monotonic() + timeout,
             resend_count=0,
+            delivery_type=delivery,
         )
         await state.set_state(TelegramConnect.code)
-        delivery = type(sent.type).__name__
         if delivery == "SentCodeTypeApp":
             prompt = (
-                "Telegram mengirim kode melalui aplikasi Telegram. Pada alur login ini, "
-                "kode jenis tersebut bisa ditolak oleh Telegram. Jangan terus mencoba kode yang sama. "
+                "Telegram mengirim kode ke aplikasi Telegram resmi. KODE INI JANGAN DIMASUKKAN "
+                "ke bot, karena Telegram dapat langsung menolaknya untuk login klien pihak ketiga. "
+                f"Tunggu sekitar {timeout} detik, lalu kirim /resend_otp agar Telegram mencoba metode berikutnya. "
+                "Jika Telegram mengirim SMS/kode dengan metode lain, masukkan kode TERBARU itu. "
             )
         else:
-            prompt = "Kode login Telegram sudah diminta. Gunakan kode TERBARU dari metode pengiriman yang ditampilkan Telegram. "
-        if sent.next_type:
-            prompt += f"Jika kode tidak bisa dipakai, tunggu sekitar {timeout} detik lalu kirim /resend_otp untuk meminta metode/kode berikutnya. "
-        else:
-            prompt += "Jika kode tidak bisa dipakai, ikuti waktu tunggu Telegram lalu coba /resend_otp bila tersedia. "
+            prompt = (
+                f"Telegram mengirim kode melalui {delivery}. Masukkan kode TERBARU yang diterima. "
+                "Abaikan kode lama. "
+            )
+            if sent.next_type:
+                prompt += f"Jika kode ini tidak diterima, tunggu sekitar {timeout} detik lalu kirim /resend_otp. "
         await message.answer(prompt + "Jangan bagikan kode ini ke siapa pun.")
     except Exception as exc:
         logger.warning("Telegram OTP request failed: %s", type(exc).__name__)
@@ -232,17 +236,25 @@ async def resend_otp(message: Message, state: FSMContext) -> None:
     try:
         sent = await client(functions.auth.ResendCodeRequest(data["phone"], data["phone_code_hash"]))
         timeout = max(0, int(sent.timeout or 0))
+        delivery = type(sent.type).__name__
         await state.update_data(
             phone_code_hash=sent.phone_code_hash,
             resend_after=time.monotonic() + timeout,
             resend_count=count + 1,
+            delivery_type=delivery,
         )
-        delivery = type(sent.type).__name__
-        await message.answer(
-            f"Permintaan kode berikutnya diproses Telegram (metode: {delivery}). "
-            "Gunakan hanya kode terbaru. " +
-            (f"Jika belum berhasil, tunggu {timeout} detik lalu /resend_otp lagi." if sent.next_type else "Jika metode ini tetap tidak tersedia, gunakan QR.")
-        )
+        if delivery == "SentCodeTypeApp":
+            prompt = (
+                "Telegram masih memilih pengiriman melalui aplikasi. Jangan masukkan kode dari aplikasi. "
+                f"Tunggu sekitar {timeout} detik lalu coba /resend_otp lagi."
+            )
+        else:
+            prompt = (
+                f"Telegram memproses metode pengiriman berikutnya: {delivery}. "
+                "Masukkan hanya kode TERBARU yang diterima. "
+                + (f"Jika belum diterima, tunggu {timeout} detik lalu /resend_otp lagi." if sent.next_type else "")
+            )
+        await message.answer(prompt + " Jangan bagikan kode ini ke siapa pun.")
     except PhoneCodeExpiredError:
         await _cancel_login(message.from_user.id, state)
         await message.answer("Permintaan login sudah kedaluwarsa di Telegram. Mulai ulang dengan /connect_telegram.")
@@ -269,6 +281,13 @@ async def receive_code(message: Message, state: FSMContext) -> None:
     if not client or not data.get("phone") or not data.get("phone_code_hash"):
         await _cancel_login(message.from_user.id, state)
         await message.answer("Sesi login berakhir. Kirim /connect_telegram lagi.")
+        return
+    if data.get("delivery_type") == "SentCodeTypeApp":
+        remaining = max(0, int(float(data.get("resend_after", 0)) - time.monotonic()))
+        await message.answer(
+            "Kode dari aplikasi Telegram tidak bisa dipakai pada tahap login ini. "
+            + (f"Tunggu sekitar {remaining} detik, lalu kirim /resend_otp." if remaining else "Kirim /resend_otp untuk meminta metode pengiriman berikutnya.")
+        )
         return
     try:
         await client.sign_in(phone=data["phone"], code=code, phone_code_hash=data["phone_code_hash"])
