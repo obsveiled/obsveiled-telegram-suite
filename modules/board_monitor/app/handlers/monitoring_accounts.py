@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import time
 from datetime import datetime, timezone
 
 from aiogram import F, Router
@@ -12,7 +13,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import select
-from telethon import TelegramClient
+from telethon import TelegramClient, functions
 from telethon.errors import PasswordHashInvalidError, PhoneCodeExpiredError, PhoneCodeInvalidError, SessionPasswordNeededError
 from telethon.sessions import StringSession
 
@@ -154,6 +155,9 @@ async def _finish_qr(user_id: int, qr, message: Message, state: FSMContext) -> N
         await _save_client(user_id, client, message, state)
     except asyncio.CancelledError:
         raise
+    except SessionPasswordNeededError:
+        await state.set_state(TelegramConnect.password)
+        await message.answer("Akun meminta verifikasi 2 langkah. Kirim password 2FA di chat pribadi ini. Password hanya dipakai sementara untuk login.")
     except Exception as exc:
         logger.info("Telegram QR login did not complete: %s", type(exc).__name__)
         client = _login_clients.pop(user_id, None)
@@ -180,13 +184,71 @@ async def receive_phone(message: Message, state: FSMContext) -> None:
         return
     try:
         sent = await client.send_code_request(phone)
-        await state.update_data(phone=phone, phone_code_hash=sent.phone_code_hash)
+        timeout = max(0, int(sent.timeout or 0))
+        await state.update_data(
+            phone=phone,
+            phone_code_hash=sent.phone_code_hash,
+            resend_after=time.monotonic() + timeout,
+            resend_count=0,
+        )
         await state.set_state(TelegramConnect.code)
-        await message.answer("Kode login Telegram sudah diminta. Kirim kode OTP yang kamu terima di sini. Jangan bagikan kode ini ke siapa pun.")
+        delivery = type(sent.type).__name__
+        if delivery == "SentCodeTypeApp":
+            prompt = (
+                "Telegram mengirim kode melalui aplikasi Telegram. Pada alur login ini, "
+                "kode jenis tersebut bisa ditolak oleh Telegram. Jangan terus mencoba kode yang sama. "
+            )
+        else:
+            prompt = "Kode login Telegram sudah diminta. Gunakan kode TERBARU dari metode pengiriman yang ditampilkan Telegram. "
+        if sent.next_type:
+            prompt += f"Jika kode tidak bisa dipakai, tunggu sekitar {timeout} detik lalu kirim /resend_otp untuk meminta metode/kode berikutnya. "
+        else:
+            prompt += "Jika kode tidak bisa dipakai, ikuti waktu tunggu Telegram lalu coba /resend_otp bila tersedia. "
+        await message.answer(prompt + "Jangan bagikan kode ini ke siapa pun.")
     except Exception as exc:
         logger.warning("Telegram OTP request failed: %s", type(exc).__name__)
         await _cancel_login(message.from_user.id, state)
         await message.answer("⚠️ Tidak bisa meminta kode login. Periksa nomor dan coba /connect_telegram lagi.")
+
+
+@router.message(TelegramConnect.code, Command("resend_otp"))
+async def resend_otp(message: Message, state: FSMContext) -> None:
+    if not message.from_user:
+        return
+    data = await state.get_data()
+    client = _login_clients.get(message.from_user.id)
+    if not client or not data.get("phone") or not data.get("phone_code_hash"):
+        await _cancel_login(message.from_user.id, state)
+        await message.answer("Sesi login berakhir. Kirim /connect_telegram lagi.")
+        return
+    remaining = max(0, int(float(data.get("resend_after", 0)) - time.monotonic()))
+    if remaining:
+        await message.answer(f"Belum bisa meminta kode berikutnya. Tunggu sekitar {remaining} detik, lalu coba /resend_otp lagi.")
+        return
+    count = int(data.get("resend_count", 0))
+    if count >= 2:
+        await message.answer("Batas permintaan ulang kode tercapai. Tunggu beberapa saat sebelum memulai login baru, atau gunakan QR.")
+        return
+    try:
+        sent = await client(functions.auth.ResendCodeRequest(data["phone"], data["phone_code_hash"]))
+        timeout = max(0, int(sent.timeout or 0))
+        await state.update_data(
+            phone_code_hash=sent.phone_code_hash,
+            resend_after=time.monotonic() + timeout,
+            resend_count=count + 1,
+        )
+        delivery = type(sent.type).__name__
+        await message.answer(
+            f"Permintaan kode berikutnya diproses Telegram (metode: {delivery}). "
+            "Gunakan hanya kode terbaru. " +
+            (f"Jika belum berhasil, tunggu {timeout} detik lalu /resend_otp lagi." if sent.next_type else "Jika metode ini tetap tidak tersedia, gunakan QR.")
+        )
+    except PhoneCodeExpiredError:
+        await _cancel_login(message.from_user.id, state)
+        await message.answer("Permintaan login sudah kedaluwarsa di Telegram. Mulai ulang dengan /connect_telegram.")
+    except Exception as exc:
+        logger.warning("Telegram OTP resend failed: %s", type(exc).__name__)
+        await message.answer("⚠️ Telegram belum bisa mengirim kode berikutnya. Tunggu sebentar atau gunakan QR.")
 
 
 @router.message(TelegramConnect.code)
@@ -219,19 +281,11 @@ async def receive_code(message: Message, state: FSMContext) -> None:
         # can retry without requesting a new OTP (which invalidates the old one).
         await message.answer("⚠️ Kode OTP tidak cocok. Kirim ulang kode terbaru yang Telegram kirim. Jangan minta kode baru dulu.")
     except PhoneCodeExpiredError:
-        # Request a fresh code on the same connected client and replace the old hash.
-        try:
-            sent = await client.send_code_request(data["phone"])
-            await state.update_data(phone_code_hash=sent.phone_code_hash)
-            await state.set_state(TelegramConnect.code)
-            await message.answer(
-                "⌛ Kode sebelumnya sudah tidak berlaku. Telegram sudah diminta mengirim kode baru. "
-                "Kirim kode TERBARU yang baru diterima."
-            )
-        except Exception as exc:
-            logger.warning("Telegram OTP refresh failed: %s", type(exc).__name__)
-            await _cancel_login(message.from_user.id, state)
-            await message.answer("⚠️ Kode kedaluwarsa dan Telegram tidak bisa mengirim kode baru. Kirim /connect_telegram untuk mulai ulang.")
+        await message.answer(
+            "⌛ Telegram menyatakan kode ini sudah tidak berlaku. "
+            "Jangan minta kode baru otomatis karena itu bisa membatalkan kode aktif. "
+            "Tunggu waktu yang ditentukan Telegram lalu kirim /resend_otp, atau gunakan QR."
+        )
     except Exception as exc:
         logger.warning("Telegram OTP sign-in failed: %s", type(exc).__name__)
         await _cancel_login(message.from_user.id, state)
