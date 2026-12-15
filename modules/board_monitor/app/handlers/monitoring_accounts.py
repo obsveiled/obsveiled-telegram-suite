@@ -13,7 +13,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import select
 from telethon import TelegramClient
-from telethon.errors import SessionPasswordNeededError
+from telethon.errors import PhoneCodeExpiredError, PhoneCodeInvalidError, SessionPasswordNeededError
 from telethon.sessions import StringSession
 
 from app.config import get_settings
@@ -194,6 +194,14 @@ async def receive_code(message: Message, state: FSMContext) -> None:
     if not message.from_user or not message.text:
         return
     code = "".join(message.text.split())
+    # OTPs are sensitive: remove the submitted code from the chat where possible.
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    if not code.isdigit() or not 4 <= len(code) <= 8:
+        await message.answer("Format kode tidak valid. Kirim angka OTP dari Telegram.")
+        return
     data = await state.get_data()
     client = _login_clients.get(message.from_user.id)
     if not client or not data.get("phone") or not data.get("phone_code_hash"):
@@ -206,10 +214,17 @@ async def receive_code(message: Message, state: FSMContext) -> None:
     except SessionPasswordNeededError:
         await state.set_state(TelegramConnect.password)
         await message.answer("Akun memakai verifikasi 2 langkah. Kirim password 2FA di chat pribadi ini. Password hanya dipakai sementara untuk login.")
+    except PhoneCodeInvalidError:
+        # Keep the live Telethon client and original phone_code_hash so the user
+        # can retry without requesting a new OTP (which invalidates the old one).
+        await message.answer("⚠️ Kode OTP tidak cocok. Kirim ulang kode terbaru yang Telegram kirim. Jangan minta kode baru dulu.")
+    except PhoneCodeExpiredError:
+        await _cancel_login(message.from_user.id, state)
+        await message.answer("⌛ Kode OTP memang sudah kedaluwarsa. Kirim /connect_telegram untuk meminta kode baru.")
     except Exception as exc:
         logger.warning("Telegram OTP sign-in failed: %s", type(exc).__name__)
         await _cancel_login(message.from_user.id, state)
-        await message.answer("⚠️ Kode salah/kedaluwarsa atau login gagal. Kirim /connect_telegram untuk mulai ulang.")
+        await message.answer("⚠️ Login gagal karena kendala Telegram. Kirim /connect_telegram untuk mulai ulang.")
 
 
 @router.message(TelegramConnect.password)
