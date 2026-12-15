@@ -53,7 +53,7 @@ async def run_queue_consumer(stop_event: asyncio.Event) -> None:
                 raise
             except Exception as exc:
                 # Never log Telegram update bodies, queue tokens, or user messages.
-                logger.error("Queue consumer cycle failed (%s); retrying.", type(exc).__name__)
+                logger.exception("Queue consumer cycle failed (%s); retrying.", type(exc).__name__)
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=2.0)
                 except asyncio.TimeoutError:
