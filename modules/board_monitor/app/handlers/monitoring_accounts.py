@@ -239,10 +239,12 @@ async def resend_otp(message: Message, state: FSMContext) -> None:
         await message.answer("Batas permintaan ulang kode tercapai. Tunggu beberapa saat sebelum memulai login baru, atau gunakan QR.")
         return
     try:
-        # Use Telethon's public resend flow. It tracks the active phone_code_hash
-        # internally and, if Telegram says that request has expired, clears the
-        # stale hash and starts a fresh auth.sendCode request automatically.
-        sent = await client.send_code_request(data["phone"])
+        # Resend the existing authorization request using its active hash.
+        # Do not call send_code_request here: that starts a new auth flow and can
+        # invalidate the code/hash the user is currently waiting for.
+        sent = await client(functions.auth.ResendCodeRequest(
+            data["phone"], data["phone_code_hash"]
+        ))
         timeout = max(0, int(sent.timeout or 0))
         delivery = type(sent.type).__name__
         await state.update_data(
