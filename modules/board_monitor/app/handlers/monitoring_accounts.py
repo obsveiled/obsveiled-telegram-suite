@@ -140,9 +140,14 @@ async def choose_login_method(callback: CallbackQuery, state: FSMContext) -> Non
             task = asyncio.create_task(_finish_qr(callback.from_user.id, qr, callback.message, state))
             _qr_tasks[callback.from_user.id] = task
     except Exception as exc:
-        logger.warning("Telegram login initialization failed: %s", type(exc).__name__)
+        # Keep the full traceback in the server log so QR setup failures can be
+        # diagnosed (the user-facing message must not expose credentials/tokens).
+        logger.exception("Telegram login initialization failed (%s)", type(exc).__name__)
         await _cancel_login(callback.from_user.id, state)
-        await callback.message.answer("⚠️ Login gagal dimulai. Periksa konfigurasi API Telegram lalu coba lagi.")
+        await callback.message.answer(
+            "⚠️ Login gagal dimulai. Sistem mencatat detail error untuk diperiksa Owner. "
+            "Coba lagi nanti; jangan kirim kode atau password ke siapa pun."
+        )
     await callback.answer()
 
 
@@ -234,7 +239,10 @@ async def resend_otp(message: Message, state: FSMContext) -> None:
         await message.answer("Batas permintaan ulang kode tercapai. Tunggu beberapa saat sebelum memulai login baru, atau gunakan QR.")
         return
     try:
-        sent = await client(functions.auth.ResendCodeRequest(data["phone"], data["phone_code_hash"]))
+        # Use Telethon's public resend flow. It tracks the active phone_code_hash
+        # internally and, if Telegram says that request has expired, clears the
+        # stale hash and starts a fresh auth.sendCode request automatically.
+        sent = await client.send_code_request(data["phone"])
         timeout = max(0, int(sent.timeout or 0))
         delivery = type(sent.type).__name__
         await state.update_data(
@@ -256,11 +264,15 @@ async def resend_otp(message: Message, state: FSMContext) -> None:
             )
         await message.answer(prompt + " Jangan bagikan kode ini ke siapa pun.")
     except PhoneCodeExpiredError:
-        await _cancel_login(message.from_user.id, state)
-        await message.answer("Permintaan login sudah kedaluwarsa di Telegram. Mulai ulang dengan /connect_telegram.")
+        # Do not discard the live client: allow the user to retry after Telegram's
+        # authorization cooldown, or choose another login method.
+        await message.answer(
+            "Telegram masih menolak permintaan kode sebagai kedaluwarsa. "
+            "Sesi login dipertahankan. Tunggu sebentar lalu coba /resend_otp lagi."
+        )
     except Exception as exc:
-        logger.warning("Telegram OTP resend failed: %s", type(exc).__name__)
-        await message.answer("⚠️ Telegram belum bisa mengirim kode berikutnya. Tunggu sebentar atau gunakan QR.")
+        logger.exception("Telegram OTP resend failed (%s)", type(exc).__name__)
+        await message.answer("⚠️ Telegram belum bisa mengirim kode berikutnya. Sesi tetap aktif; tunggu sebentar lalu coba /resend_otp lagi.")
 
 
 @router.message(TelegramConnect.code)
