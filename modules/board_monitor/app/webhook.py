@@ -45,7 +45,11 @@ _dispatch_failed: ContextVar[bool] = ContextVar("board_dispatch_failed", default
 async def handle_dispatcher_error(event: ErrorEvent) -> bool:
     """Send the Owner-editable generic error text without logging update contents."""
     _dispatch_failed.set(True)
-    logger.exception("Unhandled Board Monitor handler error (%s)", type(event.exception).__name__, exc_info=event.exception)
+    logger.error(
+        "Unhandled Board Monitor handler error (%s)",
+        type(event.exception).__name__,
+        exc_info=(type(event.exception), event.exception, event.exception.__traceback__),
+    )
     update = event.update
     message = update.message
     if message is None and update.callback_query is not None:
