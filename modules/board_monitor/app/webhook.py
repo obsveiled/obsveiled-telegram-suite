@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import ErrorEvent, Update
 
 from app.config import get_settings
@@ -43,7 +44,13 @@ _dispatch_failed: ContextVar[bool] = ContextVar("board_dispatch_failed", default
 
 
 async def handle_dispatcher_error(event: ErrorEvent) -> bool:
-    """Send the Owner-editable generic error text without logging update contents."""
+    """Handle expired callback queries without retrying an update that can never succeed."""
+    if isinstance(event.exception, TelegramBadRequest):
+        error_text = str(event.exception).lower()
+        if "query is too old" in error_text or "query id is invalid" in error_text:
+            logger.warning("Ignoring expired Telegram callback query; the update cannot be retried.")
+            return True
+
     _dispatch_failed.set(True)
     logger.error(
         "Unhandled Board Monitor handler error (%s)",
