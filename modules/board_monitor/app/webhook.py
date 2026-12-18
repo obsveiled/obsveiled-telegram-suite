@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import ErrorEvent, Update
 
 from app.config import get_settings
@@ -21,6 +22,7 @@ from app.fsm_storage import PersistentFSMStorage
 from app.template_service import render_message
 from app.handlers.destinations import router as destinations_router
 from app.handlers.keyword_alert import router as keyword_alert_router
+from app.handlers.group_channel_manager import router as group_channel_manager_router
 from app.handlers.menu import router as menu_router
 from app.handlers.monitoring_accounts import router as monitoring_accounts_router
 from app.handlers.owner_dashboard import router as owner_dashboard_router
@@ -42,9 +44,19 @@ _dispatch_failed: ContextVar[bool] = ContextVar("board_dispatch_failed", default
 
 
 async def handle_dispatcher_error(event: ErrorEvent) -> bool:
-    """Send the Owner-editable generic error text without logging update contents."""
+    """Handle expired callback queries without retrying an update that can never succeed."""
+    if isinstance(event.exception, TelegramBadRequest):
+        error_text = str(event.exception).lower()
+        if "query is too old" in error_text or "query id is invalid" in error_text:
+            logger.warning("Ignoring expired Telegram callback query; the update cannot be retried.")
+            return True
+
     _dispatch_failed.set(True)
-    logger.error("Unhandled Board Monitor handler error: %s", type(event.exception).__name__)
+    logger.error(
+        "Unhandled Board Monitor handler error (%s)",
+        type(event.exception).__name__,
+        exc_info=(type(event.exception), event.exception, event.exception.__traceback__),
+    )
     update = event.update
     message = update.message
     if message is None and update.callback_query is not None:
@@ -73,6 +85,7 @@ def build_dispatcher() -> Dispatcher:
         monitoring_accounts_router,
         request_boards_router,
         keyword_alert_router,
+        group_channel_manager_router,
         menu_router,
     ):
         dp.include_router(router)

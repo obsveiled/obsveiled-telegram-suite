@@ -24,6 +24,7 @@ def _menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🔗 Public Link Scanner", callback_data="suite:public_scanner")],
         [InlineKeyboardButton(text="📊 Board Monitor", callback_data="suite:board_monitor")],
+        [InlineKeyboardButton(text="🗂 Group & Channel Manager", callback_data="suite:group_manager")],
         [
             InlineKeyboardButton(text="👤 Akun Saya", callback_data="suite:account"),
             InlineKeyboardButton(text="👑 Membership", callback_data="suite:membership"),
