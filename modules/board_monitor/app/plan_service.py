@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.database import PlanSetting, VIPGrantEvent, VIPSubscription
 
 PLAN_DEFAULTS = {
@@ -81,6 +82,8 @@ async def update_plan_value(
 
 async def get_effective_plan(session: AsyncSession, user_id: int) -> str:
     """Return vip only while its subscription is valid; expiry falls back to Basic."""
+    if user_id in get_settings().owner_ids:
+        return "vip"
     subscription = await session.get(VIPSubscription, user_id)
     if subscription is None:
         return "basic"
