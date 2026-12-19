@@ -274,34 +274,37 @@ async def _seed_new_board_snapshots(client: TelegramClient, identity_label: str)
         boards = [board for board in boards if board.id in allowed_board_ids]
         loop = asyncio.get_running_loop()
         for board in boards:
-            if loop.time() < _seed_retry_after.get(board.id, 0):
+            board_id = board.id
+            chat_id = board.chat_id
+            message_id = board.message_id
+            if loop.time() < _seed_retry_after.get(board_id, 0):
                 continue
             try:
-                message = await client.get_messages(board.chat_id, ids=board.message_id)
+                message = await client.get_messages(chat_id, ids=message_id)
                 if message is None:
-                    _seed_retry_after[board.id] = loop.time() + 60
+                    _seed_retry_after[board_id] = loop.time() + 60
                     logger.warning(
                         "Board baseline unavailable (board_id=%s, chat_id=%s, message_id=%s)",
-                        board.id, board.chat_id, board.message_id,
+                        board_id, chat_id, message_id,
                     )
                     continue
                 entries = parse_masterpoll_entries(message.message)
                 board.last_snapshot_json = json.dumps(entries, ensure_ascii=False)
                 board.last_snapshot_at = message.date or datetime.now(timezone.utc)
                 await session.commit()
-                _seed_retry_after.pop(board.id, None)
-                logger.info("Board baseline captured (board_id=%s, entries=%s)", board.id, len(entries))
+                _seed_retry_after.pop(board_id, None)
+                logger.info("Board baseline captured (board_id=%s, entries=%s)", board_id, len(entries))
             except FloodWaitError as exc:
                 await session.rollback()
-                _seed_retry_after[board.id] = loop.time() + max(30, exc.seconds)
+                _seed_retry_after[board_id] = loop.time() + max(30, exc.seconds)
                 logger.warning(
                     "FloodWait while seeding board_id=%s; retrying after %s seconds",
-                    board.id, exc.seconds,
+                    board_id, exc.seconds,
                 )
             except Exception:
                 await session.rollback()
-                _seed_retry_after[board.id] = loop.time() + 60
-                logger.exception("Could not capture board baseline (board_id=%s)", board.id)
+                _seed_retry_after[board_id] = loop.time() + 60
+                logger.exception("Could not capture board baseline (board_id=%s)", board_id)
 
 
 async def _seed_loop(client: TelegramClient, identity_label: str) -> None:
