@@ -12,6 +12,7 @@ from aiogram.types import (
     Message,
 )
 
+from app.config import get_settings
 from app.database import get_session_factory
 from app.plan_service import get_effective_plan, get_plan
 from app.template_service import ensure_default_templates, render_message
@@ -36,14 +37,14 @@ def _board_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📌 Request Board", callback_data="menu:boards")],
         [InlineKeyboardButton(text="🔔 Keyword Alert", callback_data="menu:keywords")],
-        [InlineKeyboardButton(text="ℹ️ Bantuan Board Monitor", callback_data="menu:help")],
-        [InlineKeyboardButton(text="↩️ Menu Utama", callback_data="suite:home")],
+        [InlineKeyboardButton(text="ℹ Bantuan Board Monitor", callback_data="menu:help")],
+        [InlineKeyboardButton(text="↩ Menu Utama", callback_data="suite:home")],
     ])
 
 
 def _back_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="↩️ Menu Utama", callback_data="suite:home")],
+        [InlineKeyboardButton(text="↩ Menu Utama", callback_data="suite:home")],
     ])
 
 
@@ -165,8 +166,10 @@ async def show_account(callback: CallbackQuery) -> None:
         await callback.answer("Menu ini hanya dapat digunakan melalui chat pribadi bot.", show_alert=True)
         return
     factory = get_session_factory()
+    is_owner = callback.from_user.id in get_settings().owner_ids
     async with factory() as session:
-        plan = (await get_effective_plan(session, callback.from_user.id)).capitalize()
+        effective_plan = await get_effective_plan(session, callback.from_user.id)
+    plan = "Owner (VIP)" if is_owner else effective_plan.capitalize()
     name = html.escape(" ".join(part for part in (
         callback.from_user.first_name or "",
         callback.from_user.last_name or "",
