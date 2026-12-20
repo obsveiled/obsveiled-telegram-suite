@@ -13,7 +13,8 @@ from aiogram.enums import ParseMode
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import select
 from telethon import TelegramClient, events
-from telethon.errors import FloodWaitError
+from telethon.errors import FloodWaitError, InviteRequestSentError, UserAlreadyParticipantError
+from telethon.tl.functions.channels import JoinChannelRequest
 from telethon.sessions import StringSession
 
 from app.config import get_settings
@@ -46,6 +47,8 @@ logger = logging.getLogger("board_monitor.worker")
 # so two updates cannot read the same previous snapshot and archive duplicates.
 _board_locks: dict[int, asyncio.Lock] = {}
 _seed_retry_after: dict[int, float] = {}
+_joined_chats: set[tuple[str, int]] = set()
+_join_retry_after: dict[tuple[str, int], float] = {}
 
 
 async def _write_worker_heartbeat(status: str, identity_count: int, error: str | None = None) -> None:
@@ -277,6 +280,58 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                     )
 
 
+
+async def _ensure_worker_joined(
+    client: TelegramClient,
+    identity_label: str,
+    chat_id: int,
+    chat_username: str | None,
+) -> None:
+    """Auto-join a public channel/group once so the worker receives live updates."""
+    if not chat_username:
+        return
+    key = (identity_label, chat_id)
+    if key in _joined_chats:
+        return
+    loop = asyncio.get_running_loop()
+    if loop.time() < _join_retry_after.get(key, 0):
+        return
+    target = f"@{chat_username.lstrip('@')}"
+    try:
+        entity = await client.get_entity(target)
+        await client(JoinChannelRequest(entity))
+        _joined_chats.add(key)
+        _join_retry_after.pop(key, None)
+        logger.info("Auto-joined public chat %s for identity '%s'", target, identity_label)
+    except UserAlreadyParticipantError:
+        _joined_chats.add(key)
+        _join_retry_after.pop(key, None)
+    except InviteRequestSentError:
+        _joined_chats.add(key)
+        logger.info("Join request sent for %s (identity '%s')", target, identity_label)
+    except FloodWaitError as exc:
+        _join_retry_after[key] = loop.time() + max(60, exc.seconds)
+        logger.warning("FloodWait auto-joining %s; retry in %ss", target, exc.seconds)
+    except Exception as exc:
+        _join_retry_after[key] = loop.time() + 120
+        logger.warning("Auto-join skipped for %s (%s): %s", target, identity_label, type(exc).__name__)
+
+
+async def _auto_join_public_sources(client: TelegramClient, identity_label: str) -> None:
+    """Ensure the worker account joins all active public KeywordSources assigned to it."""
+    factory = get_session_factory()
+    async with factory() as session:
+        sources = list((await session.scalars(
+            select(KeywordSource).where(
+                KeywordSource.monitoring_identity == identity_label,
+                KeywordSource.is_active.is_(True),
+            )
+        )).all())
+    for src in sources:
+        if src.chat_username:
+            await _ensure_worker_joined(client, identity_label, src.chat_id, src.chat_username)
+
+
 async def _notify_board_changes(
     bot: Bot,
     session,
@@ -352,6 +407,8 @@ async def _poll_board_snapshots(
             lock = _board_locks.setdefault(board_id, asyncio.Lock())
             async with lock:
                 try:
+                    if board.chat_username:
+                        await _ensure_worker_joined(client, identity_label, board.chat_id, board.chat_username)
                     message = await client.get_messages(board.chat_id, ids=board.message_id)
                     if message is None:
                         _seed_retry_after[board_id] = loop.time() + 60
@@ -414,6 +471,7 @@ async def _seed_loop(bot: Bot, client: TelegramClient, identity_label: str) -> N
     while True:
         now = loop.time()
         do_full = (now - last_full_poll) >= 30.0
+        await _auto_join_public_sources(client, identity_label)
         await _poll_board_snapshots(bot, client, identity_label, only_unseeded=not do_full)
         if do_full:
             last_full_poll = now
