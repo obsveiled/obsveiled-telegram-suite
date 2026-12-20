@@ -230,6 +230,9 @@ class MonitoringIdentity(Base):
     owner_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
     label: Mapped[str] = mapped_column(String(128), nullable=False)
     identity_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    account_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    account_username: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    account_telegram_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     encrypted_session: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -424,6 +427,11 @@ def _apply_sqlite_column_migrations(sync_connection) -> None:
         "keyword_rules": [
             ("match_mode", "VARCHAR(16) NOT NULL DEFAULT 'substring'"),
             ("is_banned", "BOOLEAN NOT NULL DEFAULT 0"),
+        ],
+        "monitoring_identities": [
+            ("account_name", "VARCHAR(256)"),
+            ("account_username", "VARCHAR(128)"),
+            ("account_telegram_id", "BIGINT"),
         ],
     }
     for table, columns in migrations.items():

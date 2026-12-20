@@ -46,6 +46,9 @@ async def save_monitoring_identity(
     identity_type: str,
     session_string: str,
     owner_id: int | None = None,
+    account_name: str | None = None,
+    account_username: str | None = None,
+    account_telegram_id: int | None = None,
 ) -> MonitoringIdentity:
     """Persist only an encrypted session string and non-secret metadata."""
     if identity_type not in {"system", "user"}:
@@ -65,12 +68,18 @@ async def save_monitoring_identity(
             owner_id=owner_id,
             label=runtime_label,
             identity_type=identity_type,
+            account_name=account_name,
+            account_username=account_username,
+            account_telegram_id=account_telegram_id,
             encrypted_session=encrypted_value,
         )
         session.add(record)
     else:
         record.owner_id = owner_id
         record.identity_type = identity_type
+        record.account_name = account_name
+        record.account_username = account_username
+        record.account_telegram_id = account_telegram_id
         record.encrypted_session = encrypted_value
         record.is_active = True
     await session.commit()

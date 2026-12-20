@@ -149,7 +149,12 @@ async def receive_board_link(message: Message, state: FSMContext) -> None:
     await state.set_state(AddBoard.waiting_for_identity)
     rows = []
     for identity in identities:
-        label = "🖥 System" if identity.identity_type == "system" else "👤 Akun pribadi"
+        if identity.identity_type == "system":
+            label = f"🖥 System ({identity.account_name or identity.label})"
+        else:
+            acc = identity.account_name or "Akun pribadi"
+            uname = f" (@{identity.account_username})" if identity.account_username else ""
+            label = f"👤 {acc}{uname}"
         rows.append([InlineKeyboardButton(
             text=label,
             callback_data=f"board_identity:{identity.id}",

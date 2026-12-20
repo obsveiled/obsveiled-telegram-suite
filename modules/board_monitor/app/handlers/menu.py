@@ -56,6 +56,7 @@ def _board_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📌 Request Board", callback_data="menu:boards")],
         [InlineKeyboardButton(text="🔔 Keyword Alert", callback_data="menu:keywords")],
+        [InlineKeyboardButton(text="🔌 Akun Pemantau (Worker)", callback_data="worker:panel")],
         [InlineKeyboardButton(text="ℹ Bantuan Board Monitor", callback_data="menu:help")],
         [InlineKeyboardButton(text="↩ Menu Utama", callback_data="suite:home")],
     ])

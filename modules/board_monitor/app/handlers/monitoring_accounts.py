@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import io
 import logging
 import time
@@ -57,20 +58,42 @@ async def _save_client(user_id: int, client: TelegramClient, message: Message, s
     session_string = client.session.save()
     if not session_string:
         raise RuntimeError("Telegram tidak menghasilkan session.")
+    account_name = None
+    account_username = None
+    account_telegram_id = None
+    try:
+        me = await client.get_me()
+        if me is not None:
+            parts = [getattr(me, "first_name", "") or "", getattr(me, "last_name", "") or ""]
+            account_name = " ".join(part for part in parts if part).strip() or None
+            account_username = getattr(me, "username", None)
+            account_telegram_id = getattr(me, "id", None)
+    except Exception as exc:
+        logger.warning("Could not fetch connected account profile: %s", type(exc).__name__)
     factory = get_session_factory()
     async with factory() as db:
         record = await save_monitoring_identity(
             session=db, label="personal", identity_type="user",
             session_string=session_string, owner_id=user_id,
+            account_name=account_name,
+            account_username=account_username,
+            account_telegram_id=account_telegram_id,
         )
     await client.disconnect()
     _login_clients.pop(user_id, None)
     await state.clear()
+    display_name = html.escape(account_name or "Akun Telegram")
+    uname_line = f"\nUsername: @{html.escape(account_username)}" if account_username else ""
+    id_line = f"\nID Akun: <code>{account_telegram_id}</code>" if account_telegram_id else ""
     await message.answer(
         "✅ <b>Akun Telegram berhasil dihubungkan!</b>\n"
+        f"Nama: <b>{display_name}</b>{uname_line}{id_line}\n"
         f"ID koneksi: <code>{record.id}</code>\n"
         "Session tersimpan terenkripsi. Kode OTP dan password 2FA tidak disimpan.",
         parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔌 Lihat Akun Pemantau", callback_data="worker:panel")]
+        ]),
     )
 
 
@@ -371,6 +394,51 @@ async def cancel_connection(message: Message, state: FSMContext) -> None:
     await message.answer("Koneksi Telegram dibatalkan.")
 
 
+async def _build_worker_panel(owner_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    factory = get_session_factory()
+    async with factory() as session:
+        records = list((await session.scalars(
+            select(MonitoringIdentity).where(
+                MonitoringIdentity.owner_id == owner_id,
+                MonitoringIdentity.identity_type == "user",
+            ).order_by(MonitoringIdentity.id)
+        )).all())
+
+    kb_rows: list[list[InlineKeyboardButton]] = []
+    if not records:
+        text = (
+            "<b>🔌 Panel Akun Pemantau (Worker)</b>\n\n"
+            "Belum ada akun Telegram pribadi yang terhubung.\n"
+            "Tekan tombol di bawah untuk menghubungkan akun via QR atau OTP."
+        )
+    else:
+        lines = ["<b>🔌 Panel Akun Pemantau (Worker)</b>\n"]
+        for rec in records:
+            status = "🟢 Aktif" if rec.is_active else "⏸ Nonaktif"
+            if rec.account_name:
+                name_str = html.escape(rec.account_name)
+                uname_str = f" (@{html.escape(rec.account_username)})" if rec.account_username else ""
+                tg_id_str = f"\n  ID Akun: <code>{rec.account_telegram_id}</code>" if rec.account_telegram_id else ""
+                identity_info = f"<b>{name_str}</b>{uname_str}{tg_id_str}"
+            else:
+                identity_info = "<i>Profil belum tersimpan (hubungkan ulang untuk menampilkan nama)</i>"
+            lines.append(
+                f"• Koneksi <code>#{rec.id}</code> — {status}\n"
+                f"  {identity_info}"
+            )
+            toggle_label = f"⏸ Nonaktifkan #{rec.id}" if rec.is_active else f"▶️ Aktifkan #{rec.id}"
+            kb_rows.append([
+                InlineKeyboardButton(text=toggle_label, callback_data=f"worker:toggle:{rec.id}"),
+                InlineKeyboardButton(text=f"🗑 Hapus #{rec.id}", callback_data=f"worker:del:{rec.id}"),
+            ])
+        lines.append("\n<i>Session selalu tersimpan terenkripsi dan tidak pernah ditampilkan.</i>")
+        text = "\n\n".join(lines)
+
+    kb_rows.append([InlineKeyboardButton(text="➕ Hubungkan / Ganti Akun", callback_data="worker:connect")])
+    kb_rows.append([InlineKeyboardButton(text="↩ Board Monitor", callback_data="suite:board_monitor")])
+    return text, InlineKeyboardMarkup(inline_keyboard=kb_rows)
+
+
 @router.message(Command("my_monitoring_accounts"))
 async def list_personal_connections(message: Message) -> None:
     if message.from_user is None:
@@ -378,22 +446,110 @@ async def list_personal_connections(message: Message) -> None:
     if message.chat.type != "private":
         await message.answer("Informasi akun monitoring hanya dapat dilihat melalui chat pribadi bot.")
         return
+    text, markup = await _build_worker_panel(message.from_user.id)
+    await message.answer(text, parse_mode="HTML", reply_markup=markup)
+
+
+@router.callback_query(F.data == "worker:panel")
+async def cb_worker_panel(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    text, markup = await _build_worker_panel(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "worker:connect")
+async def cb_worker_connect(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    await _cancel_login(callback.from_user.id, state)
+    await state.set_state(TelegramConnect.choose_method)
+    await render_callback(
+        callback,
+        "🔐 <b>Hubungkan Akun Telegram Pemantau</b>\n"
+        "Pilih metode login (QR Code lebih cepat, OTP memakai nomor telepon).\n"
+        "Session akan disimpan terenkripsi. OTP & password 2FA langsung dihapus.",
+        parse_mode="HTML",
+        reply_markup=_method_keyboard(),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("worker:toggle:"))
+async def cb_worker_toggle(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    raw_id = (callback.data or "").split(":", 2)[2]
+    if not raw_id.isdigit():
+        await callback.answer("ID tidak valid.", show_alert=True)
+        return
     factory = get_session_factory()
     async with factory() as session:
-        record = await session.scalar(select(MonitoringIdentity).where(
-            MonitoringIdentity.owner_id == message.from_user.id,
-            MonitoringIdentity.identity_type == "user",
-            MonitoringIdentity.label == f"user:{message.from_user.id}:personal",
-        ))
-    if record is None:
-        await message.answer("Belum ada akun Telegram pribadi yang terhubung. Gunakan /connect_telegram.")
+        record = await session.get(MonitoringIdentity, int(raw_id))
+        if record is None or record.identity_type != "user" or record.owner_id != callback.from_user.id:
+            await callback.answer("Akun tidak ditemukan.", show_alert=True)
+            return
+        record.is_active = not record.is_active
+        await session.commit()
+    text, markup = await _build_worker_panel(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer("Status akun diperbarui.")
+
+
+@router.callback_query(F.data.startswith("worker:del:"))
+async def cb_worker_delete_ask(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
         return
-    await message.answer(
-        "🔐 <b>Akun monitoring pribadi</b>\n"
-        f"ID koneksi: <code>{record.id}</code>\n"
-        f"Status: {'🟢 Aktif' if record.is_active else '⏸ Terputus'}\n"
-        "Session tidak pernah ditampilkan.", parse_mode="HTML",
+    raw_id = (callback.data or "").split(":", 2)[2]
+    if not raw_id.isdigit():
+        await callback.answer("ID tidak valid.", show_alert=True)
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        record = await session.get(MonitoringIdentity, int(raw_id))
+        if record is None or record.identity_type != "user" or record.owner_id != callback.from_user.id:
+            await callback.answer("Akun tidak ditemukan.", show_alert=True)
+            return
+        display = html.escape(record.account_name or f"Koneksi #{record.id}")
+    await render_callback(
+        callback,
+        f"<b>🗑 Hapus Akun Pemantau</b>\n\n"
+        f"Yakin ingin menghapus koneksi <b>{display}</b> (<code>#{raw_id}</code>)?\n"
+        "<i>Arsip board dan keyword yang sudah tersimpan tetap aman.</i>",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✅ Ya, Hapus", callback_data=f"worker:del_ok:{raw_id}"),
+            InlineKeyboardButton(text="❌ Batal", callback_data="worker:panel"),
+        ]]),
     )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("worker:del_ok:"))
+async def cb_worker_delete_confirm(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    raw_id = (callback.data or "").split(":", 2)[2]
+    if not raw_id.isdigit():
+        await callback.answer("ID tidak valid.", show_alert=True)
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        record = await session.get(MonitoringIdentity, int(raw_id))
+        if record is None or record.identity_type != "user" or record.owner_id != callback.from_user.id:
+            await callback.answer("Akun tidak ditemukan.", show_alert=True)
+            return
+        await session.delete(record)
+        await session.commit()
+    await callback.answer("Akun pemantau dihapus.")
+    text, markup = await _build_worker_panel(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
 
 
 @router.message(Command("disconnect_telegram"))
@@ -415,4 +571,9 @@ async def disconnect_personal_connection(message: Message) -> None:
             return
         record.is_active = False
         await session.commit()
-    await message.answer("⏸ Koneksi akun pribadi dinonaktifkan. Arsip dan konfigurasi board/sumber tetap disimpan.")
+    await message.answer(
+        "⏸ Koneksi akun pribadi dinonaktifkan. Arsip dan konfigurasi board/sumber tetap disimpan.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔌 Buka Panel Akun Pemantau", callback_data="worker:panel")]
+        ]),
+    )
