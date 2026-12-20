@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from app.config import get_settings
 from app.database import get_session_factory
+from app.handlers.ui import render_callback
 from app.template_service import reset_template, save_template
 from app.templates import TEMPLATE_SPECS, get_default_template, validate_template
 
@@ -94,7 +95,8 @@ async def handle_template_callback(callback: CallbackQuery, state: FSMContext) -
         await state.set_state(TemplateEdit.waiting_for_body)
         spec = TEMPLATE_SPECS[key]
         if callback.message:
-            await callback.message.answer(
+            await render_callback(
+                callback,
                 f"<b>{spec.title}</b>\n{spec.description}\n\n"
                 "Kirim seluruh teks pesan yang baru. Kamu boleh memakai HTML Telegram "
                 "dan placeholder yang tersedia.\n\n"
@@ -111,7 +113,8 @@ async def handle_template_callback(callback: CallbackQuery, state: FSMContext) -
         await state.clear()
         await callback.answer("Template dikembalikan ke bawaan.")
         if callback.message:
-            await callback.message.answer(
+            await render_callback(
+                callback,
                 f"♻️ Template <b>{TEMPLATE_SPECS[key].title}</b> sudah dikembalikan ke bawaan.",
                 parse_mode="HTML",
             )
@@ -132,7 +135,8 @@ async def handle_template_callback(callback: CallbackQuery, state: FSMContext) -
         await state.clear()
         await callback.answer("Template berhasil disimpan.")
         if callback.message:
-            await callback.message.answer(
+            await render_callback(
+                callback,
                 f"✅ Template <b>{TEMPLATE_SPECS[key].title}</b> berhasil disimpan.",
                 parse_mode="HTML",
             )
