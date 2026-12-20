@@ -236,7 +236,7 @@ def _parse_keyword_input(raw_text: str) -> tuple[str, str]:
     lowered = cleaned.casefold()
     for prefix in ("whole:", "exact:", "utuh:"):
         if lowered.startswith(prefix):
-            return cleaned[len(prefix):].strip(), "whole_word"
+            return cleaned[len(prefix):].strip(), "substring"
     return cleaned, "substring"
 
 
@@ -252,8 +252,7 @@ async def add_keyword(message: Message) -> None:
     if len(parts) != 2:
         await message.answer(
             "Format:\n"
-            "• <code>/keyword_add kata kunci</code> (sebagian kata)\n"
-            "• <code>/keyword_add utuh:kata kunci</code> (kata utuh)\n"
+            "• <code>/keyword_add kata kunci</code> (otomatis sebagian & kata utuh)\n"
             "• <code>/banned_add kata terlarang</code> (abaikan chat jika mengandung kata ini)",
             parse_mode="HTML",
         )
@@ -289,7 +288,7 @@ async def add_keyword(message: Message) -> None:
         except ValueError as exc:
             await message.answer(f"⚠️ {exc}")
             return
-    mode_label = "Kata utuh" if rule.match_mode == "whole_word" else "Sebagian kata"
+    mode_label = "Otomatis (sebagian & utuh)"
     await message.answer(
         f"✅ Keyword <b>{html.escape(rule.keyword)}</b> berhasil disimpan ({mode_label}). ID: <code>{rule.id}</code>\n"
         "Hubungkan ke satu atau beberapa base channel dengan /keyword_link.",
@@ -308,7 +307,7 @@ async def add_banned_keyword(message: Message) -> None:
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2:
         await message.answer(
-            "Format: <code>/banned_add kata terlarang</code> (atau <code>/banned_add utuh:kata</code>)",
+            "Format: <code>/banned_add kata terlarang</code> (otomatis sebagian & kata utuh)",
             parse_mode="HTML",
         )
         return
@@ -322,7 +321,7 @@ async def add_banned_keyword(message: Message) -> None:
         except ValueError as exc:
             await message.answer(f"⚠️ {exc}")
             return
-    mode_label = "Kata utuh" if rule.match_mode == "whole_word" else "Sebagian kata"
+    mode_label = "Otomatis (sebagian & utuh)"
     await message.answer(
         f"🚫 Banned keyword <b>{html.escape(rule.keyword)}</b> disimpan ({mode_label}). ID: <code>{rule.id}</code>\n"
         "Pesan yang mengandung kata ini tidak akan dikirim sebagai notifikasi meskipun cocok dengan keyword lain.",
@@ -350,7 +349,7 @@ async def list_banned_keywords(message: Message) -> None:
         return
     lines = []
     for rule in rules:
-        mode_label = "Utuh" if rule.match_mode == "whole_word" else "Sebagian"
+        mode_label = "Otomatis"
         status = "🟢 Aktif" if rule.is_active else "⏸ Nonaktif"
         lines.append(
             f"• <code>{rule.id}</code> — <b>{html.escape(rule.keyword)}</b> · {mode_label} · {status}"
@@ -426,7 +425,7 @@ async def list_keywords(message: Message) -> None:
             else:
                 status = "🟢 Aktif"
             lines.append(
-                f"• <code>{rule.id}</code> — <b>{html.escape(rule.keyword)}</b> · {'Utuh' if rule.match_mode == 'whole_word' else 'Sebagian'} · {status} · {source_count} sumber"
+                f"• <code>{rule.id}</code> — <b>{html.escape(rule.keyword)}</b> · {status} · {source_count} sumber"
             )
     if not lines:
         await message.answer("Belum ada keyword. Tambahkan dengan /keyword_add.")
@@ -603,8 +602,7 @@ async def cb_kw_add_keyword(callback: CallbackQuery, state: FSMContext) -> None:
         callback,
         "🔑 <b>Tambah Keyword Scan WTB</b>\n\n"
         "Kirim kata kunci yang ingin dipantau:\n"
-        "• <code>wtb</code> — cocok sebagian kata (case-insensitive)\n"
-        "• <code>utuh:hayy</code> — cocok kata utuh saja\n\n"
+        "• <code>wtb</code> — otomatis cocok sebagian maupun kata utuh (tidak peka huruf besar/kecil)\n\n"
         "Kirim /cancel untuk batal.",
         parse_mode="HTML",
         reply_markup=_kw_back_markup(),
@@ -622,7 +620,7 @@ async def cb_kw_add_banned(callback: CallbackQuery, state: FSMContext) -> None:
         callback,
         "🚫 <b>Tambah Banned Keyword Scan WTB</b>\n\n"
         "Kirim kata terlarang (jika pesan mengandung kata ini, notif diabaikan):\n"
-        "• <code>sold</code> atau <code>utuh:closed</code>\n\n"
+        "• <code>sold</code> atau <code>closed</code> (otomatis sebagian & kata utuh)\n\n"
         "Kirim /cancel untuk batal.",
         parse_mode="HTML",
         reply_markup=_kw_back_markup(),
@@ -708,7 +706,7 @@ async def _save_keyword_term(message: Message, raw_term: str, is_banned: bool) -
                 linked_count += 1
 
     label = "🚫 Banned keyword" if is_banned else "🔑 Keyword"
-    mode_label = "kata utuh" if match_mode == "whole_word" else "sebagian kata"
+    mode_label = "otomatis (sebagian & utuh)"
     link_note = (
         f"\n🔗 Otomatis dihubungkan ke <b>{linked_count}</b> sumber aktif."
         if (not is_banned and linked_count > 0)
@@ -763,8 +761,8 @@ async def cb_kw_list_keywords(callback: CallbackQuery) -> None:
         lines = ["<b>🔑 Keyword Scan WTB Kamu</b>\n"]
         for r in rows:
             st = "🟢 Aktif" if r.is_active else "⏸ Nonaktif"
-            mode = "utuh" if r.match_mode == "whole_word" else "sebagian"
-            lines.append(f"• #{r.id} <b>{html.escape(r.keyword)}</b> ({mode}) — {st}")
+            mode = "otomatis"
+            lines.append(f"• #{r.id} <b>{html.escape(r.keyword)}</b> — {st}")
         text = "\n".join(lines)
     await render_callback(callback, text, parse_mode="HTML", reply_markup=_kw_back_markup())
     await callback.answer()

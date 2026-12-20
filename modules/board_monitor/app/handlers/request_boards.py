@@ -317,7 +317,7 @@ async def _build_boards_view(owner_id: int) -> tuple[str, InlineKeyboardMarkup |
             )).all())
         rows = []
         kb_rows = []
-        for board in boards:
+        for idx, board in enumerate(boards, start=1):
             count = await session.scalar(select(func.count()).select_from(RequestEntry).where(
                 RequestEntry.board_id == board.id
             ))
@@ -334,28 +334,32 @@ async def _build_boards_view(owner_id: int) -> tuple[str, InlineKeyboardMarkup |
             else:
                 status = "🟢 Aktif dipantau"
             link = _format_board_link(board.chat_id, board.message_id, board.chat_username)
-            del_info = f" ({deleted_count} terhapus)" if deleted_count else ""
+            del_info = f" ({deleted_count} hilang)" if deleted_count else ""
             rows.append(
-                f"• <b>{html.escape(board.source_name or 'Request Board')}</b> — <a href=\"{link}\">Buka Board</a>\n"
+                f"<b>{idx}. {html.escape(board.source_name or 'Request Board')}</b> — <a href=\"{link}\">Buka Board</a>\n"
                 f"  {status} · {count} request{del_info} · "
                 f"Akun: {'System' if board.monitoring_identity == 'system' else 'Pribadi'}"
             )
-            action_row = [
+            kb_rows.append([
                 InlineKeyboardButton(
-                    text=f"📚 Arsip ({count})",
+                    text=f"📚 #{idx} Arsip ({count})",
                     callback_data=f"board_arch:{board.id}:1",
                 ),
                 InlineKeyboardButton(
-                    text="🔄 Cek Ulang",
-                    callback_data=f"board_recheck:{board.id}",
+                    text=f"📥 #{idx} Scan Ulang",
+                    callback_data=f"board_rescan:{board.id}",
                 ),
-            ]
-            if board.is_active:
-                action_row.append(InlineKeyboardButton(
-                    text="⏸ Nonaktifkan",
-                    callback_data=f"board_off:{board.id}",
-                ))
-            kb_rows.append(action_row)
+            ])
+            kb_rows.append([
+                InlineKeyboardButton(
+                    text=f"⏸ #{idx} Nonaktifkan" if board.is_active else f"▶️ #{idx} Aktifkan",
+                    callback_data=f"board_off:{board.id}" if board.is_active else f"board_on:{board.id}",
+                ),
+                InlineKeyboardButton(
+                    text=f"🗑 #{idx} Hapus",
+                    callback_data=f"board_del_ask:{board.id}",
+                ),
+            ])
     if not rows:
         return (
             "Kamu belum memiliki Request Board.",
@@ -366,6 +370,9 @@ async def _build_boards_view(owner_id: int) -> tuple[str, InlineKeyboardMarkup |
         )
     kb_rows.append([
         InlineKeyboardButton(text="➕ Tambah Board", callback_data="board_add:start"),
+        InlineKeyboardButton(text="📥 Scan Ulang Semua", callback_data="board_rescan_all"),
+    ])
+    kb_rows.append([
         InlineKeyboardButton(text="↩ Kembali", callback_data="menu:boards"),
     ])
     text = f"<b>Request Board kamu ({plan_name.upper()})</b>\n\n" + "\n\n".join(rows)
@@ -426,6 +433,7 @@ async def _build_archive_view(
         InlineKeyboardButton(text="🧹 Hapus Semua", callback_data=f"board_clear_ask:{board_id}"),
     ])
     kb_rows.append([
+        InlineKeyboardButton(text="📥 Scan Ulang", callback_data=f"board_rescan:{board_id}"),
         InlineKeyboardButton(text="🔄 Refresh", callback_data=f"board_arch:{board_id}:{page}"),
         InlineKeyboardButton(text="🔙 Daftar Board", callback_data="board_list"),
     ])
@@ -475,8 +483,148 @@ async def cb_board_recheck(callback: CallbackQuery) -> None:
             await callback.answer("Board sedang nonaktif.", show_alert=True)
             return
         board.last_snapshot_at = None
+        board.last_snapshot_json = "[]"
         await session.commit()
-    await callback.answer("Cek ulang dijadwalkan! Worker akan membaca ulang board dalam beberapa detik.", show_alert=True)
+    await callback.answer("Scan ulang penuh dijadwalkan! Semua request di board akan dimasukkan ke arsip.", show_alert=True)
+    text, markup = await _build_boards_view(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+
+
+@router.callback_query(F.data.startswith("board_rescan:"))
+async def cb_board_rescan(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    raw_id = (callback.data or "").split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, int(raw_id))
+        if board is None or board.owner_id != callback.from_user.id:
+            await callback.answer("Board tidak ditemukan.", show_alert=True)
+            return
+        if not board.is_active:
+            await callback.answer("Aktifkan board dulu sebelum scan ulang.", show_alert=True)
+            return
+        board.last_snapshot_at = None
+        board.last_snapshot_json = "[]"
+        await session.commit()
+    await callback.answer(
+        "Scan ulang penuh dijadwalkan! Worker akan memasukkan semua request yang ada di board (tanpa duplikat).",
+        show_alert=True,
+    )
+    text, markup = await _build_boards_view(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+
+
+@router.callback_query(F.data == "board_rescan_all")
+async def cb_board_rescan_all(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    factory = get_session_factory()
+    count = 0
+    async with factory() as session:
+        boards = list((await session.scalars(
+            select(RequestBoard).where(
+                RequestBoard.owner_id == callback.from_user.id,
+                RequestBoard.is_active.is_(True),
+            )
+        )).all())
+        for board in boards:
+            board.last_snapshot_at = None
+            board.last_snapshot_json = "[]"
+            count += 1
+        await session.commit()
+    if count == 0:
+        await callback.answer("Tidak ada board aktif untuk di-scan ulang.", show_alert=True)
+        return
+    await callback.answer(
+        f"Scan ulang penuh dijadwalkan untuk {count} board aktif! Worker akan memasukkan semua request yang ada.",
+        show_alert=True,
+    )
+    text, markup = await _build_boards_view(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+
+
+@router.callback_query(F.data.startswith("board_on:"))
+async def cb_board_on(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    raw_id = (callback.data or "").split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, int(raw_id))
+        if board is None or board.owner_id != callback.from_user.id:
+            await callback.answer("Board tidak ditemukan.", show_alert=True)
+            return
+        board.is_active = True
+        board.last_snapshot_at = None
+        board.last_snapshot_json = "[]"
+        await session.commit()
+    await callback.answer("Board diaktifkan & dijadwalkan scan ulang penuh.")
+    text, markup = await _build_boards_view(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+
+
+@router.callback_query(F.data.startswith("board_del_ask:"))
+async def cb_board_del_ask(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    raw_id = (callback.data or "").split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, int(raw_id))
+        if board is None or board.owner_id != callback.from_user.id:
+            await callback.answer("Board tidak ditemukan.", show_alert=True)
+            return
+        name = board.source_name or "Request Board"
+        count = await session.scalar(select(func.count()).select_from(RequestEntry).where(
+            RequestEntry.board_id == board.id
+        ))
+    await render_callback(
+        callback,
+        f"Hapus board <b>{html.escape(name)}</b> beserta <b>{count}</b> arsip request di dalamnya?\n"
+        "<i>Tindakan ini tidak bisa dibatalkan.</i>",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🗑 Ya, Hapus Board", callback_data=f"board_del:{raw_id}"),
+                InlineKeyboardButton(text="↩ Batal", callback_data="board_list"),
+            ]
+        ]),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("board_del:"))
+async def cb_board_del(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    raw_id = (callback.data or "").split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, int(raw_id))
+        if board is None or board.owner_id != callback.from_user.id:
+            await callback.answer("Board tidak ditemukan.", show_alert=True)
+            return
+        await session.delete(board)
+        await session.commit()
+    await callback.answer("Board & arsipnya dihapus.")
     text, markup = await _build_boards_view(callback.from_user.id)
     await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
 

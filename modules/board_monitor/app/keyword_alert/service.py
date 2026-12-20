@@ -35,14 +35,10 @@ def text_matches_keyword(
     normalized_keyword: str,
     match_mode: str = "substring",
 ) -> bool:
-    """Match a keyword case-insensitively using substring or whole-word mode."""
+    """Unified case-insensitive matching covering both partial and whole-word hits."""
     if not message_text or not normalized_keyword:
         return False
-    folded_text = message_text.casefold()
-    if match_mode == "whole_word":
-        pattern = r"(?<!\w)" + re.escape(normalized_keyword) + r"(?!\w)"
-        return re.search(pattern, folded_text) is not None
-    return normalized_keyword in folded_text
+    return normalized_keyword in message_text.casefold()
 
 
 async def add_keyword_source(

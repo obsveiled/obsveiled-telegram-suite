@@ -28,7 +28,10 @@ def _menu_keyboard(staff_role: str | None = None) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="📌 Board Monitor", callback_data="menu:boards"),
             InlineKeyboardButton(text="🔎 Scan WTB", callback_data="menu:keywords"),
         ],
-        [InlineKeyboardButton(text="🔌 Akun Pemantau (Worker)", callback_data="worker:panel")],
+        [
+            InlineKeyboardButton(text="🔌 Akun Pemantau", callback_data="worker:panel"),
+            InlineKeyboardButton(text="📍 Tujuan Notif", callback_data="dest:panel"),
+        ],
         [
             InlineKeyboardButton(text="👤 Akun Saya", callback_data="suite:account"),
             InlineKeyboardButton(text="👑 Membership", callback_data="suite:membership"),

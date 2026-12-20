@@ -79,7 +79,18 @@ async def process_board_snapshot(
         )
 
     diff = diff_masterpoll_snapshots(previous_entries, current_entries)
-    added_entries = list(diff.new_entries) if diff.continuous else _find_added_entries(previous_entries, current_entries)
+    if not previous_entries:
+        # Full initial scan or manual "Scan Ulang": import every entry on the board
+        # that isn't already in the non-deleted archive (multiset-aware, zero dupes).
+        existing_texts = list((await session.scalars(
+            select(RequestEntry.entry_text).where(
+                RequestEntry.board_id == board.id,
+                RequestEntry.is_deleted.is_(False),
+            )
+        )).all())
+        added_entries = _find_added_entries(existing_texts, current_entries)
+    else:
+        added_entries = list(diff.new_entries) if diff.continuous else _find_added_entries(previous_entries, current_entries)
     # Only flag genuine mid-board disappearances; bottom scroll-off ("tenggelam") is ignored.
     deleted_texts = find_middle_removed_entries(previous_entries, current_entries)
     timestamp = observed_at or datetime.now(timezone.utc)

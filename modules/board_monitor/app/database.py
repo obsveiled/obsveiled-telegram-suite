@@ -254,12 +254,26 @@ class WorkerHeartbeat(Base):
     last_error: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
+class UserNotificationPreference(Base):
+    """Stores whether a user wants alerts in DM, groups/channels, or both."""
+
+    __tablename__ = "user_notification_prefs"
+
+    owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    delivery_mode: Mapped[str] = mapped_column(String(16), default="both", nullable=False)
+    board_delivery_mode: Mapped[str] = mapped_column(String(16), default="both", nullable=False)
+    wtb_delivery_mode: Mapped[str] = mapped_column(String(16), default="both", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+
 class NotificationDestination(Base):
     """A user's selected group or channel for VIP notification delivery."""
 
     __tablename__ = "notification_destinations"
     __table_args__ = (
-        UniqueConstraint("owner_id", "chat_id", name="uq_notification_destination_owner_chat"),
+        UniqueConstraint("owner_id", "chat_id", "module", name="uq_notification_destination_owner_chat_mod"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -267,6 +281,7 @@ class NotificationDestination(Base):
     chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     chat_title: Mapped[str] = mapped_column(String(256), default="", nullable=False)
     destination_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    module: Mapped[str] = mapped_column(String(32), default="all", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
@@ -432,6 +447,13 @@ def _apply_sqlite_column_migrations(sync_connection) -> None:
             ("account_name", "VARCHAR(256)"),
             ("account_username", "VARCHAR(128)"),
             ("account_telegram_id", "BIGINT"),
+        ],
+        "notification_destinations": [
+            ("module", "VARCHAR(32) NOT NULL DEFAULT 'all'"),
+        ],
+        "user_notification_prefs": [
+            ("board_delivery_mode", "VARCHAR(16) NOT NULL DEFAULT 'both'"),
+            ("wtb_delivery_mode", "VARCHAR(16) NOT NULL DEFAULT 'both'"),
         ],
     }
     for table, columns in migrations.items():

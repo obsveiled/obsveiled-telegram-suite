@@ -22,6 +22,7 @@ from app.database import (
     KeywordSource,
     MonitoringIdentity,
     NotificationDestination,
+    UserNotificationPreference,
     RequestBoard,
     TelegramUser,
     WorkerHeartbeat,
@@ -95,20 +96,35 @@ async def _deliver_user_notification(
     if module == "keyword_alert" and not plan.keyword_alert:
         return False
 
+    pref = await session.get(UserNotificationPreference, owner_id)
+    if pref is None:
+        delivery_mode = "both"
+    elif module == "request_board":
+        delivery_mode = pref.board_delivery_mode or pref.delivery_mode or "both"
+    elif module == "keyword_alert":
+        delivery_mode = pref.wtb_delivery_mode or pref.delivery_mode or "both"
+    else:
+        delivery_mode = pref.delivery_mode or "both"
+    if delivery_mode not in {"both", "dm_only", "group_only"}:
+        delivery_mode = "both"
+
     delivered = False
-    if plan.allow_dm:
+    if plan.allow_dm and delivery_mode in {"both", "dm_only"}:
         try:
             await bot.send_message(owner_id, text, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
             delivered = True
         except Exception as exc:
             logger.error("DM notification failed (owner_id=%s): %s", owner_id, type(exc).__name__)
 
-    destinations = list((await session.scalars(
-        select(NotificationDestination).where(
-            NotificationDestination.owner_id == owner_id,
-            NotificationDestination.is_active.is_(True),
-        )
-    )).all())
+    destinations = []
+    if delivery_mode in {"both", "group_only"}:
+        destinations = list((await session.scalars(
+            select(NotificationDestination).where(
+                NotificationDestination.owner_id == owner_id,
+                NotificationDestination.is_active.is_(True),
+                NotificationDestination.module.in_((module, "all")),
+            )
+        )).all())
     for destination in destinations:
         permitted = (
             destination.destination_type == "group" and plan.allow_groups

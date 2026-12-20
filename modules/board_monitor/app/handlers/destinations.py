@@ -1,39 +1,201 @@
-"""VIP notification destination management for groups and channels."""
+"""Separate per-feature notification destination panels (Board Monitor vs Scan WTB)."""
 from __future__ import annotations
 
 import html
+from datetime import datetime, timezone
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 from sqlalchemy import select
 
-from app.database import NotificationDestination, get_session_factory
+from app.database import NotificationDestination, UserNotificationPreference, get_session_factory
+from app.handlers.ui import render_callback
 from app.plan_service import get_effective_plan, get_plan
 
 router = Router(name="notification_destinations")
 
+VALID_MODES = {
+    "dm_only": "💬 DM Saja",
+    "group_only": "👥 Grup/Channel Saja",
+    "both": "🔁 DM + Grup/Channel",
+}
 
-@router.message(Command("destination_add"))
-async def add_destination(message: Message) -> None:
-    user = message.from_user
-    parts = (message.text or "").split(maxsplit=1)
-    if user is None:
-        return
-    if message.chat.type != "private":
-        await message.answer("Pengaturan tujuan notifikasi hanya dapat dikelola melalui chat pribadi bot.")
-        return
-    if len(parts) != 2:
-        await message.answer(
-            "Format: <code>/destination_add @username_atau_chat_id</code>\n"
-            "Bot harus sudah ditambahkan ke grup/channel dan memiliki izin mengirim pesan.",
-            parse_mode="HTML",
+MODULE_LABELS = {
+    "request_board": "📌 Board Monitor",
+    "keyword_alert": "🔎 Scan WTB",
+}
+
+
+class DestinationAddStates(StatesGroup):
+    waiting_target = State()
+
+
+async def _get_module_mode(session, owner_id: int, module: str) -> str:
+    pref = await session.get(UserNotificationPreference, owner_id)
+    if pref is None:
+        return "both"
+    raw = pref.board_delivery_mode if module == "request_board" else pref.wtb_delivery_mode
+    mode = raw or pref.delivery_mode or "both"
+    return mode if mode in VALID_MODES else "both"
+
+
+async def _set_module_mode(session, owner_id: int, module: str, mode: str) -> str:
+    if mode not in VALID_MODES:
+        mode = "both"
+    pref = await session.get(UserNotificationPreference, owner_id)
+    now = datetime.now(timezone.utc)
+    if pref is None:
+        pref = UserNotificationPreference(
+            owner_id=owner_id,
+            delivery_mode="both",
+            board_delivery_mode=mode if module == "request_board" else "both",
+            wtb_delivery_mode=mode if module == "keyword_alert" else "both",
+            updated_at=now,
         )
-        return
-    target = parts[1].strip()
+        session.add(pref)
+    else:
+        if module == "request_board":
+            pref.board_delivery_mode = mode
+        else:
+            pref.wtb_delivery_mode = mode
+        pref.updated_at = now
+    await session.commit()
+    return mode
+
+
+async def _build_hub_view(owner_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    factory = get_session_factory()
+    async with factory() as session:
+        board_mode = await _get_module_mode(session, owner_id, "request_board")
+        wtb_mode = await _get_module_mode(session, owner_id, "keyword_alert")
+        items = list((await session.scalars(
+            select(NotificationDestination).where(
+                NotificationDestination.owner_id == owner_id,
+                NotificationDestination.is_active.is_(True),
+            )
+        )).all())
+    board_groups = sum(1 for x in items if x.module in {"request_board", "all"})
+    wtb_groups = sum(1 for x in items if x.module in {"keyword_alert", "all"})
+    text = (
+        "<b>📍 Tujuan Notifikasi (Dipisah per Fitur)</b>\n\n"
+        f"• <b>📌 Board Monitor</b>: {VALID_MODES[board_mode]} ({board_groups} grup/ch aktif)\n"
+        f"• <b>🔎 Scan WTB</b>: {VALID_MODES[wtb_mode]} ({wtb_groups} grup/ch aktif)\n\n"
+        "<i>Pilih fitur yang ingin diatur:</i>"
+    )
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📌 Tujuan Board Monitor", callback_data="dest:mod:request_board")],
+        [InlineKeyboardButton(text="🔎 Tujuan Scan WTB", callback_data="dest:mod:keyword_alert")],
+        [InlineKeyboardButton(text="↩ Menu Utama", callback_data="suite:home")],
+    ])
+    return text, markup
+
+
+async def _build_module_view(owner_id: int, module: str) -> tuple[str, InlineKeyboardMarkup]:
+    if module not in MODULE_LABELS:
+        module = "request_board"
+    factory = get_session_factory()
+    async with factory() as session:
+        plan_name = await get_effective_plan(session, owner_id)
+        plan = await get_plan(session, plan_name)
+        mode = await _get_module_mode(session, owner_id, module)
+        items = list((await session.scalars(
+            select(NotificationDestination)
+            .where(
+                NotificationDestination.owner_id == owner_id,
+                NotificationDestination.module.in_((module, "all")),
+            )
+            .order_by(NotificationDestination.id)
+        )).all())
+
+    label = MODULE_LABELS[module]
+    lines = [
+        f"<b>📍 Tujuan Notif — {label}</b>",
+        f"Mode kirim: <b>{VALID_MODES[mode]}</b>\n",
+    ]
+    kb_rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text=("✅ " if mode == "dm_only" else "") + "DM Saja",
+                callback_data=f"dest:mode:{module}:dm_only",
+            ),
+            InlineKeyboardButton(
+                text=("✅ " if mode == "group_only" else "") + "Grup Saja",
+                callback_data=f"dest:mode:{module}:group_only",
+            ),
+            InlineKeyboardButton(
+                text=("✅ " if mode == "both" else "") + "Keduanya",
+                callback_data=f"dest:mode:{module}:both",
+            ),
+        ]
+    ]
+
+    if not items:
+        lines.append(
+            "<i>Belum ada grup/channel khusus untuk fitur ini.</i>\n"
+            "Pastikan <b>bot sudah join</b> ke grup/channel & punya izin kirim pesan, "
+            "lalu tekan <b>➕ Tambah Grup / Channel</b>."
+        )
+    else:
+        lines.append("<b>Daftar Grup / Channel Tujuan:</b>")
+        for idx, item in enumerate(items, start=1):
+            permitted = (
+                item.destination_type == "group" and plan.allow_groups
+            ) or (
+                item.destination_type == "channel" and plan.allow_channels
+            )
+            if not item.is_active:
+                status = "⏸ Nonaktif"
+            elif not permitted:
+                status = "⏸ Dibatasi paket"
+            else:
+                status = "🟢 Aktif"
+            kind = "Grup" if item.destination_type == "group" else "Channel"
+            shared_tag = " · <i>(lama/umum)</i>" if item.module == "all" else ""
+            lines.append(
+                f"{idx}. <b>{html.escape(item.chat_title)}</b> ({kind}) · {status}{shared_tag}"
+            )
+            toggle_label = f"⏸ #{idx} Nonaktif" if item.is_active else f"▶️ #{idx} Aktif"
+            kb_rows.append([
+                InlineKeyboardButton(text=toggle_label, callback_data=f"dest:toggle:{module}:{item.id}"),
+                InlineKeyboardButton(text=f"🗑 #{idx} Hapus", callback_data=f"dest:del_ask:{module}:{item.id}"),
+            ])
+
+    if mode == "group_only" and not any(item.is_active for item in items):
+        lines.append("\n⚠️ <i>Mode Grup Saja aktif, tapi belum ada grup/channel aktif untuk fitur ini.</i>")
+
+    kb_rows.append([
+        InlineKeyboardButton(text="➕ Tambah Grup / Channel", callback_data=f"dest:add:{module}"),
+    ])
+    kb_rows.append([
+        InlineKeyboardButton(text="↩ Kembali", callback_data="dest:panel"),
+    ])
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=kb_rows)
+
+
+async def _register_destination(
+    message: Message,
+    owner_id: int,
+    raw_target: str,
+    module: str = "request_board",
+) -> tuple[bool, str]:
+    if module not in MODULE_LABELS:
+        module = "request_board"
+    target = raw_target.strip()
+    if not target:
+        return False, "Kirim <code>@username</code> atau <code>-100...</code> chat ID grup/channel."
     try:
-        chat_ref = int(target) if target.lstrip("-").isdigit() else (
-            target if target.startswith("@") else f"@{target}"
+        chat_ref = (
+            int(target)
+            if target.lstrip("-").isdigit()
+            else (target if target.startswith("@") else f"@{target}")
         )
         chat = await message.bot.get_chat(chat_ref)
         chat_type = chat.type.value if hasattr(chat.type, "value") else str(chat.type)
@@ -42,8 +204,7 @@ async def add_destination(message: Message) -> None:
         elif chat_type == "channel":
             destination_type = "channel"
         else:
-            await message.answer("Tujuan harus berupa grup atau channel Telegram.")
-            return
+            return False, "Tujuan harus berupa grup atau channel Telegram."
         member = await message.bot.get_chat_member(chat.id, message.bot.id)
         member_status = member.status.value if hasattr(member.status, "value") else str(member.status)
         if destination_type == "channel":
@@ -55,34 +216,32 @@ async def add_destination(message: Message) -> None:
                 member_status != "restricted" or getattr(member, "can_send_messages", False)
             )
         if not can_send:
-            await message.answer("Bot belum memiliki izin mengirim pesan ke tujuan tersebut.")
-            return
+            return False, "Bot belum punya izin mengirim pesan di grup/channel itu. Jadikan bot anggota aktif atau admin dulu."
     except Exception:
-        await message.answer(
-            "Tujuan tidak dapat diakses. Pastikan username/chat ID benar dan bot sudah ditambahkan."
+        return (
+            False,
+            "Grup/channel tidak bisa diakses. Pastikan username atau chat ID benar dan <b>bot sudah join</b> ke sana.",
         )
-        return
 
     factory = get_session_factory()
     async with factory() as session:
-        plan_name = await get_effective_plan(session, user.id)
+        plan_name = await get_effective_plan(session, owner_id)
         plan = await get_plan(session, plan_name)
         permitted = plan.allow_groups if destination_type == "group" else plan.allow_channels
         if not permitted:
-            await message.answer(
-                f"Paket {plan_name.upper()} belum mengizinkan notifikasi ke {destination_type}."
-            )
-            return
+            return False, f"Paket {plan_name.upper()} belum mengizinkan notifikasi ke {destination_type}."
         destination = await session.scalar(select(NotificationDestination).where(
-            NotificationDestination.owner_id == user.id,
+            NotificationDestination.owner_id == owner_id,
             NotificationDestination.chat_id == chat.id,
+            NotificationDestination.module == module,
         ))
         if destination is None:
             destination = NotificationDestination(
-                owner_id=user.id,
+                owner_id=owner_id,
                 chat_id=chat.id,
                 chat_title=chat.title or str(chat.id),
                 destination_type=destination_type,
+                module=module,
                 is_active=True,
             )
             session.add(destination)
@@ -93,59 +252,208 @@ async def add_destination(message: Message) -> None:
         await session.commit()
         await session.refresh(destination)
 
-    await message.answer(
-        "✅ <b>Tujuan notifikasi ditambahkan!</b>\n"
-        f"ID: <code>{destination.id}</code>\n"
-        f"Nama: <b>{html.escape(destination.chat_title)}</b>\n"
-        f"Tipe: {destination_type}",
-        parse_mode="HTML",
+    kind = "Grup" if destination_type == "group" else "Channel"
+    return (
+        True,
+        f"✅ <b>Tujuan {MODULE_LABELS[module]} ditambahkan!</b>\n"
+        f"Nama: <b>{html.escape(destination.chat_title)}</b> ({kind})",
     )
+
+
+@router.callback_query(F.data == "dest:panel")
+async def cb_dest_panel(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    await state.clear()
+    text, markup = await _build_hub_view(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("dest:mod:"))
+async def cb_dest_mod(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    module = (callback.data or "").split(":", 2)[2]
+    if module not in MODULE_LABELS:
+        await callback.answer("Fitur tidak valid.", show_alert=True)
+        return
+    await state.clear()
+    text, markup = await _build_module_view(callback.from_user.id, module)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("dest:mode:"))
+async def cb_dest_mode(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    parts = (callback.data or "").split(":")
+    if len(parts) != 4 or parts[2] not in MODULE_LABELS or parts[3] not in VALID_MODES:
+        await callback.answer("Mode tidak valid.", show_alert=True)
+        return
+    module, mode = parts[2], parts[3]
+    factory = get_session_factory()
+    async with factory() as session:
+        await _set_module_mode(session, callback.from_user.id, module, mode)
+    text, markup = await _build_module_view(callback.from_user.id, module)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer(f"{MODULE_LABELS[module]}: {VALID_MODES[mode]}")
+
+
+@router.callback_query(F.data.startswith("dest:add:"))
+async def cb_dest_add(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    module = (callback.data or "").split(":", 2)[2]
+    if module not in MODULE_LABELS:
+        await callback.answer("Fitur tidak valid.", show_alert=True)
+        return
+    await state.set_state(DestinationAddStates.waiting_target)
+    await state.update_data(dest_module=module)
+    await render_callback(
+        callback,
+        f"<b>➕ Tambah Grup / Channel — {MODULE_LABELS[module]}</b>\n\n"
+        "Pastikan <b>bot sudah ditambahkan (join)</b> ke grup/channel tujuan dan punya izin kirim pesan.\n\n"
+        "Kirim <code>@username</code> atau <code>-100...</code> chat ID grup/channel:",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="↩ Batal", callback_data=f"dest:mod:{module}")],
+        ]),
+    )
+    await callback.answer()
+
+
+@router.message(DestinationAddStates.waiting_target)
+async def handle_dest_target(message: Message, state: FSMContext) -> None:
+    if message.from_user is None or message.chat.type != "private":
+        return
+    raw_text = (message.text or "").strip()
+    if raw_text.startswith("/"):
+        await state.clear()
+        return
+    data = await state.get_data()
+    module = data.get("dest_module") or "request_board"
+    ok, msg = await _register_destination(message, message.from_user.id, raw_text, module)
+    if ok:
+        await state.clear()
+        text, markup = await _build_module_view(message.from_user.id, module)
+        await message.answer(msg, parse_mode="HTML")
+        await message.answer(text, parse_mode="HTML", reply_markup=markup)
+    else:
+        await message.answer(
+            msg,
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="↩ Batal", callback_data=f"dest:mod:{module}")],
+            ]),
+        )
+
+
+@router.callback_query(F.data.startswith("dest:toggle:"))
+async def cb_dest_toggle(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    parts = (callback.data or "").split(":")
+    if len(parts) != 4 or parts[2] not in MODULE_LABELS or not parts[3].isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    module, raw_id = parts[2], parts[3]
+    factory = get_session_factory()
+    async with factory() as session:
+        item = await session.get(NotificationDestination, int(raw_id))
+        if item is None or item.owner_id != callback.from_user.id:
+            await callback.answer("Tujuan tidak ditemukan.", show_alert=True)
+            return
+        item.is_active = not item.is_active
+        new_state = item.is_active
+        await session.commit()
+    text, markup = await _build_module_view(callback.from_user.id, module)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer("Diaktifkan." if new_state else "Dinonaktifkan.")
+
+
+@router.callback_query(F.data.startswith("dest:del_ask:"))
+async def cb_dest_del_ask(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    parts = (callback.data or "").split(":")
+    if len(parts) != 4 or parts[2] not in MODULE_LABELS or not parts[3].isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    module, raw_id = parts[2], parts[3]
+    factory = get_session_factory()
+    async with factory() as session:
+        item = await session.get(NotificationDestination, int(raw_id))
+        if item is None or item.owner_id != callback.from_user.id:
+            await callback.answer("Tujuan tidak ditemukan.", show_alert=True)
+            return
+        title = item.chat_title
+    await render_callback(
+        callback,
+        f"Hapus tujuan notifikasi <b>{html.escape(title)}</b> dari {MODULE_LABELS[module]}?",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🗑 Ya, Hapus", callback_data=f"dest:del:{module}:{raw_id}"),
+                InlineKeyboardButton(text="↩ Batal", callback_data=f"dest:mod:{module}"),
+            ]
+        ]),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("dest:del:"))
+async def cb_dest_del(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    parts = (callback.data or "").split(":")
+    if len(parts) != 4 or parts[2] not in MODULE_LABELS or not parts[3].isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    module, raw_id = parts[2], parts[3]
+    factory = get_session_factory()
+    async with factory() as session:
+        item = await session.get(NotificationDestination, int(raw_id))
+        if item is None or item.owner_id != callback.from_user.id:
+            await callback.answer("Tujuan tidak ditemukan.", show_alert=True)
+            return
+        await session.delete(item)
+        await session.commit()
+    text, markup = await _build_module_view(callback.from_user.id, module)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer("Tujuan dihapus.")
+
+
+@router.message(Command("destination_add"))
+async def add_destination(message: Message) -> None:
+    user = message.from_user
+    if user is None or message.chat.type != "private":
+        await message.answer("Pengaturan tujuan notifikasi hanya dapat dikelola melalui chat pribadi bot.")
+        return
+    text, markup = await _build_hub_view(user.id)
+    await message.answer(text, parse_mode="HTML", reply_markup=markup)
 
 
 @router.message(Command("my_destinations"))
 async def list_destinations(message: Message) -> None:
-    if message.from_user is None:
-        return
-    if message.chat.type != "private":
+    if message.from_user is None or message.chat.type != "private":
         await message.answer("Pengaturan tujuan notifikasi hanya dapat dikelola melalui chat pribadi bot.")
         return
-    factory = get_session_factory()
-    async with factory() as session:
-        plan_name = await get_effective_plan(session, message.from_user.id)
-        plan = await get_plan(session, plan_name)
-        items = list((await session.scalars(
-            select(NotificationDestination).where(
-                NotificationDestination.owner_id == message.from_user.id
-            ).order_by(NotificationDestination.id)
-        )).all())
-    if not items:
-        await message.answer("Belum ada tujuan grup/channel. Tambahkan dengan /destination_add.")
-        return
-    lines = []
-    for item in items:
-        permitted = (
-            item.destination_type == "group" and plan.allow_groups
-        ) or (
-            item.destination_type == "channel" and plan.allow_channels
-        )
-        if not item.is_active:
-            status = "⏸ Nonaktif"
-        elif not permitted:
-            status = "⏸ Dibatasi paket"
-        else:
-            status = "🟢 Aktif"
-        lines.append(
-            f"• <code>{item.id}</code> — <b>{html.escape(item.chat_title)}</b> "
-            f"({item.destination_type}) · {status}"
-        )
-    await message.answer("<b>Tujuan notifikasi</b>\n" + "\n".join(lines), parse_mode="HTML")
+    text, markup = await _build_hub_view(message.from_user.id)
+    await message.answer(text, parse_mode="HTML", reply_markup=markup)
 
 
 @router.message(Command("destination_remove"))
 async def remove_destination(message: Message) -> None:
-    if message.from_user is None:
-        return
-    if message.chat.type != "private":
+    if message.from_user is None or message.chat.type != "private":
         await message.answer("Pengaturan tujuan notifikasi hanya dapat dikelola melalui chat pribadi bot.")
         return
     parts = (message.text or "").split()
@@ -158,6 +466,6 @@ async def remove_destination(message: Message) -> None:
         if item is None or item.owner_id != message.from_user.id:
             await message.answer("Tujuan tidak ditemukan.")
             return
-        item.is_active = False
+        await session.delete(item)
         await session.commit()
-    await message.answer("Tujuan notifikasi dinonaktifkan.")
+    await message.answer("Tujuan notifikasi dihapus.")
