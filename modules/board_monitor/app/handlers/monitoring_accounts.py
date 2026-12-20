@@ -19,6 +19,7 @@ from telethon.sessions import StringSession
 
 from app.config import get_settings
 from app.database import MonitoringIdentity, get_session_factory
+from app.handlers.ui import render_callback
 from app.session_vault import encrypt_session_string, save_monitoring_identity
 
 router = Router(name="monitoring_accounts")
@@ -114,7 +115,7 @@ async def choose_login_method(callback: CallbackQuery, state: FSMContext) -> Non
     action = callback.data.split(":", 1)[1]
     if action == "cancel":
         await _cancel_login(callback.from_user.id, state)
-        await callback.message.answer("Koneksi dibatalkan.")
+        await render_callback(callback, "Koneksi dibatalkan.", parse_mode=None)
         await callback.answer()
         return
     if action not in {"qr", "otp"}:
@@ -125,7 +126,7 @@ async def choose_login_method(callback: CallbackQuery, state: FSMContext) -> Non
         _login_clients[callback.from_user.id] = client
         if action == "otp":
             await state.set_state(TelegramConnect.phone)
-            await callback.message.answer("Kirim nomor Telegram dalam format internasional, contoh <code>+628...</code>.", parse_mode="HTML")
+            await render_callback(callback, "Kirim nomor Telegram dalam format internasional, contoh <code>+628...</code>.", parse_mode="HTML")
         else:
             qr = await client.qr_login()
             import qrcode
@@ -133,6 +134,10 @@ async def choose_login_method(callback: CallbackQuery, state: FSMContext) -> Non
             buffer = io.BytesIO()
             image.save(buffer, format="PNG")
             await state.set_state(TelegramConnect.qr_wait)
+            try:
+                await callback.message.delete()
+            except Exception:
+                pass
             await callback.message.answer_photo(
                 BufferedInputFile(buffer.getvalue(), filename="telegram_login_qr.png"),
                 caption="📷 Pindai QR ini dari Telegram: Settings → Devices → Link Desktop Device. QR berlaku singkat.",
@@ -144,9 +149,11 @@ async def choose_login_method(callback: CallbackQuery, state: FSMContext) -> Non
         # diagnosed (the user-facing message must not expose credentials/tokens).
         logger.exception("Telegram login initialization failed (%s)", type(exc).__name__)
         await _cancel_login(callback.from_user.id, state)
-        await callback.message.answer(
+        await render_callback(
+            callback,
             "⚠️ Login gagal dimulai. Sistem mencatat detail error untuk diperiksa Owner. "
-            "Coba lagi nanti; jangan kirim kode atau password ke siapa pun."
+            "Coba lagi nanti; jangan kirim kode atau password ke siapa pun.",
+            parse_mode=None,
         )
     await callback.answer()
 

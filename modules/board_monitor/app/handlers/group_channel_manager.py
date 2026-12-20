@@ -5,7 +5,6 @@ import html
 import logging
 
 from aiogram import F, Router
-from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import select
@@ -17,6 +16,7 @@ from app.group_channel_manager.service import (
     leave_member_dialog,
     list_member_dialogs,
 )
+from app.handlers.ui import render_callback
 
 router = Router(name="group_channel_manager")
 logger = logging.getLogger("group_channel_manager.handlers")
@@ -59,24 +59,7 @@ async def _render(
     text: str,
     reply_markup: InlineKeyboardMarkup | None = None,
 ) -> None:
-    if callback.message is None:
-        return
-    try:
-        await callback.message.edit_text(text, parse_mode="HTML", reply_markup=reply_markup)
-    except TelegramBadRequest as exc:
-        if "message is not modified" in str(exc).lower():
-            return
-        try:
-            await callback.message.delete()
-        except Exception:
-            pass
-        await callback.message.answer(text, parse_mode="HTML", reply_markup=reply_markup)
-    except Exception:
-        try:
-            await callback.message.delete()
-        except Exception:
-            pass
-        await callback.message.answer(text, parse_mode="HTML", reply_markup=reply_markup)
+    await render_callback(callback, text, reply_markup=reply_markup, parse_mode="HTML")
 
 
 async def _get_personal_identity(user_id: int) -> MonitoringIdentity | None:

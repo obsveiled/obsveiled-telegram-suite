@@ -12,6 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from sqlalchemy import func, or_, select
 
 from app.database import MonitoringIdentity, RequestBoard, RequestEntry, get_session_factory
+from app.handlers.ui import render_callback
 from app.plan_service import get_effective_plan, get_plan
 from app.template_service import ensure_default_templates, render_message
 
@@ -118,7 +119,9 @@ async def receive_board_link(message: Message, state: FSMContext) -> None:
 
     if not identities:
         await state.clear()
-        await message.answer("⚠️ Belum ada akun monitoring yang tersedia. Hubungi Owner.")
+        await message.answer("⚠️ Belum ada akun monitoring yang aktif.\n\n"
+
+"Hubungkan akun Telegram pribadi dengan /connect_telegram, atau minta Owner mengaktifkan worker melalui /owner_dashboard.")
         return
 
     await state.update_data(
@@ -153,7 +156,7 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
         await state.clear()
         await callback.answer("Dibatalkan.")
         if callback.message:
-            await callback.message.answer("Penambahan Request Board dibatalkan.")
+            await render_callback(callback, "Penambahan Request Board dibatalkan.", parse_mode=None)
         return
     if not action.isdigit():
         await callback.answer("Pilihan tidak valid.", show_alert=True)
@@ -204,7 +207,7 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
             })
             await state.clear()
             if callback.message:
-                await callback.message.answer(limit_text, parse_mode="HTML")
+                await render_callback(callback, limit_text, parse_mode="HTML")
             await callback.answer()
             return
         reactivated = False
@@ -246,7 +249,7 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
             if reactivated else
             "\n\nWorker akan mengambil snapshot awal lalu memantau perubahan berikutnya."
         )
-        await callback.message.answer(
+        await render_callback(callback, 
             confirmation + suffix,
             parse_mode="HTML",
         )
