@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -19,6 +20,19 @@ class SnapshotProcessResult:
     continuity_confirmed: bool
     gap_detected: bool
     new_entries: tuple[str, ...] = ()
+    deleted_entries: tuple[str, ...] = ()
+
+
+def _find_removed_entries(previous_entries: list[str], current_entries: list[str]) -> list[str]:
+    """Return entries present in previous snapshot that are missing from current (multiset diff)."""
+    remaining = Counter(current_entries)
+    removed: list[str] = []
+    for item in previous_entries:
+        if remaining[item] > 0:
+            remaining[item] -= 1
+        else:
+            removed.append(item)
+    return removed
 
 
 async def process_board_snapshot(
@@ -33,6 +47,8 @@ async def process_board_snapshot(
     Callers should serialize processing per board. The current snapshot is persisted
     in the same transaction as its new archive rows, making repeat delivery of an
     unchanged Telegram update idempotent in normal single-worker operation.
+    Entries removed from the board are soft-deleted (marked is_deleted=True)
+    rather than removed from the archive table.
     """
     board = await session.scalar(
         select(RequestBoard).where(RequestBoard.id == board_id).with_for_update()
@@ -61,9 +77,11 @@ async def process_board_snapshot(
             continuity_confirmed=True,
             gap_detected=False,
             new_entries=(),
+            deleted_entries=(),
         )
 
     diff = diff_masterpoll_snapshots(previous_entries, current_entries)
+    deleted_texts = _find_removed_entries(previous_entries, current_entries)
     timestamp = observed_at or datetime.now(timezone.utc)
     for entry_text in diff.new_entries:
         session.add(RequestEntry(
@@ -73,6 +91,21 @@ async def process_board_snapshot(
             source_message_id=source_message_id,
             continuity_confirmed=diff.continuous,
         ))
+
+    for deleted_text in deleted_texts:
+        existing_entry = await session.scalar(
+            select(RequestEntry)
+            .where(
+                RequestEntry.board_id == board.id,
+                RequestEntry.entry_text == deleted_text,
+                RequestEntry.is_deleted.is_(False),
+            )
+            .order_by(RequestEntry.captured_at.desc(), RequestEntry.id.desc())
+            .limit(1)
+        )
+        if existing_entry is not None:
+            existing_entry.is_deleted = True
+            existing_entry.deleted_at = timestamp
 
     board.last_snapshot_json = json.dumps(current_entries, ensure_ascii=False)
     board.last_snapshot_at = timestamp
@@ -85,4 +118,5 @@ async def process_board_snapshot(
         continuity_confirmed=diff.continuous,
         gap_detected=not diff.continuous,
         new_entries=diff.new_entries,
+        deleted_entries=tuple(deleted_texts),
     )

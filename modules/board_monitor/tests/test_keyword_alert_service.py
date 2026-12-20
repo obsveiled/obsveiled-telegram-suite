@@ -11,6 +11,8 @@ from app.keyword_alert.service import (
     claim_alert_delivery,
     delete_keyword_rule,
     find_keyword_matches,
+    has_delivered_message_for_owner,
+    text_matches_keyword,
 )
 
 
@@ -120,6 +122,47 @@ class KeywordAlertServiceTests(unittest.IsolatedAsyncioTestCase):
             second = await claim_alert_delivery(session, match, -1001, 55)
         self.assertTrue(first)
         self.assertFalse(second)
+
+
+    async def test_whole_word_vs_substring_case_insensitive(self):
+        self.assertTrue(text_matches_keyword("Need art commission", "art", "whole_word"))
+        self.assertTrue(text_matches_keyword("Need ART!", "art", "whole_word"))
+        self.assertFalse(text_matches_keyword("Need cartoon style", "art", "whole_word"))
+        self.assertTrue(text_matches_keyword("Need cartoon style", "art", "substring"))
+
+    async def test_whole_word_rule_in_find_matches(self):
+        async with self.factory() as session:
+            source = await add_keyword_source(session, 101, -1001, "Menfess Base")
+            rule = await add_keyword_rule(session, 101, "art", match_mode="whole_word")
+            await attach_keyword_to_source(session, 101, rule.id, source.id)
+            no_match = await find_keyword_matches(session, -1001, "Looking for cartoon icon")
+            yes_match = await find_keyword_matches(session, -1001, "Looking for ART icon")
+        self.assertEqual(no_match, [])
+        self.assertEqual(len(yes_match), 1)
+
+    async def test_banned_keyword_suppresses_positive_match(self):
+        async with self.factory() as session:
+            source = await add_keyword_source(session, 101, -1001, "Menfess Base")
+            pos = await add_keyword_rule(session, 101, "muse")
+            await attach_keyword_to_source(session, 101, pos.id, source.id)
+            await add_keyword_rule(session, 101, "scam", is_banned=True)
+            suppressed = await find_keyword_matches(session, -1001, "Need muse edit, no SCAM")
+            allowed = await find_keyword_matches(session, -1001, "Need muse edit asap")
+        self.assertEqual(suppressed, [])
+        self.assertEqual(len(allowed), 1)
+
+    async def test_has_delivered_message_for_owner_blocks_second_notif(self):
+        async with self.factory() as session:
+            source = await add_keyword_source(session, 101, -1001, "Menfess Base")
+            r1 = await add_keyword_rule(session, 101, "icon")
+            r2 = await add_keyword_rule(session, 101, "banner")
+            await attach_keyword_to_source(session, 101, r1.id, source.id)
+            await attach_keyword_to_source(session, 101, r2.id, source.id)
+            matches = await find_keyword_matches(session, -1001, "icon + banner")
+            self.assertEqual(len(matches), 2)
+            self.assertFalse(await has_delivered_message_for_owner(session, 101, -1001, 77))
+            self.assertTrue(await claim_alert_delivery(session, matches[0], -1001, 77))
+            self.assertTrue(await has_delivered_message_for_owner(session, 101, -1001, 77))
 
 
 if __name__ == "__main__":
