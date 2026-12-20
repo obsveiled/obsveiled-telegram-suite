@@ -21,6 +21,7 @@ from app.config import get_settings
 from app.database import (
     KeywordSource,
     MonitoringIdentity,
+    BoardNotificationRoute,
     NotificationDestination,
     UserNotificationPreference,
     RequestBoard,
@@ -87,6 +88,7 @@ async def _deliver_user_notification(
     text: str,
     module: str,
     reply_markup: InlineKeyboardMarkup | None = None,
+    board_id: int | None = None,
 ) -> bool:
     """Deliver only to destinations permitted by the user's current plan."""
     plan_name = await get_effective_plan(session, owner_id)
@@ -96,35 +98,55 @@ async def _deliver_user_notification(
     if module == "keyword_alert" and not plan.keyword_alert:
         return False
 
-    pref = await session.get(UserNotificationPreference, owner_id)
-    if pref is None:
-        delivery_mode = "both"
-    elif module == "request_board":
-        delivery_mode = pref.board_delivery_mode or pref.delivery_mode or "both"
-    elif module == "keyword_alert":
-        delivery_mode = pref.wtb_delivery_mode or pref.delivery_mode or "both"
+    send_dm = False
+    destinations: list[NotificationDestination] = []
+
+    custom_routes: list[BoardNotificationRoute] = []
+    if module == "request_board" and board_id is not None:
+        custom_routes = list((await session.scalars(
+            select(BoardNotificationRoute).where(BoardNotificationRoute.board_id == board_id)
+        )).all())
+
+    if custom_routes:
+        send_dm = any(r.target_type == "dm" for r in custom_routes)
+        dest_ids = [r.destination_id for r in custom_routes if r.target_type == "destination" and r.destination_id is not None]
+        if dest_ids:
+            destinations = list((await session.scalars(
+                select(NotificationDestination).where(
+                    NotificationDestination.id.in_(dest_ids),
+                    NotificationDestination.owner_id == owner_id,
+                    NotificationDestination.is_active.is_(True),
+                )
+            )).all())
     else:
-        delivery_mode = pref.delivery_mode or "both"
-    if delivery_mode not in {"both", "dm_only", "group_only"}:
-        delivery_mode = "both"
+        pref = await session.get(UserNotificationPreference, owner_id)
+        if pref is None:
+            delivery_mode = "both"
+        elif module == "request_board":
+            delivery_mode = pref.board_delivery_mode or pref.delivery_mode or "both"
+        elif module == "keyword_alert":
+            delivery_mode = pref.wtb_delivery_mode or pref.delivery_mode or "both"
+        else:
+            delivery_mode = pref.delivery_mode or "both"
+        if delivery_mode not in {"both", "dm_only", "group_only"}:
+            delivery_mode = "both"
+        send_dm = delivery_mode in {"both", "dm_only"}
+        if delivery_mode in {"both", "group_only"}:
+            destinations = list((await session.scalars(
+                select(NotificationDestination).where(
+                    NotificationDestination.owner_id == owner_id,
+                    NotificationDestination.is_active.is_(True),
+                    NotificationDestination.module.in_((module, "all")),
+                )
+            )).all())
 
     delivered = False
-    if plan.allow_dm and delivery_mode in {"both", "dm_only"}:
+    if plan.allow_dm and send_dm:
         try:
             await bot.send_message(owner_id, text, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
             delivered = True
         except Exception as exc:
             logger.error("DM notification failed (owner_id=%s): %s", owner_id, type(exc).__name__)
-
-    destinations = []
-    if delivery_mode in {"both", "group_only"}:
-        destinations = list((await session.scalars(
-            select(NotificationDestination).where(
-                NotificationDestination.owner_id == owner_id,
-                NotificationDestination.is_active.is_(True),
-                NotificationDestination.module.in_((module, "all")),
-            )
-        )).all())
     for destination in destinations:
         permitted = (
             destination.destination_type == "group" and plan.allow_groups
@@ -366,7 +388,7 @@ async def _notify_board_changes(bot: Bot, session, board: RequestBoard, result, 
             "EVENT_TIME": _format_time(event_time, get_settings().timezone),
         })
         text = await render_message(session, "board_new_request", context)
-        await _deliver_user_notification(bot, session, board.owner_id, text, "request_board", board_markup)
+        await _deliver_user_notification(bot, session, board.owner_id, text, "request_board", board_markup, board_id=board.id)
     for deleted_entry in result.deleted_entries:
         del_text = (
             f"⚠️ <b>Request hilang dari board</b>\n"
@@ -375,7 +397,7 @@ async def _notify_board_changes(bot: Bot, session, board: RequestBoard, result, 
             f"<blockquote>{html.escape(deleted_entry[:2400])}</blockquote>\n\n"
             "<i>Request tetap disimpan di arsip dengan label Hilang dari board.</i>"
         )
-        await _deliver_user_notification(bot, session, board.owner_id, del_text, "request_board", board_markup)
+        await _deliver_user_notification(bot, session, board.owner_id, del_text, "request_board", board_markup, board_id=board.id)
 
 
 async def _poll_board_snapshots(
@@ -431,7 +453,7 @@ async def _poll_board_snapshots(
                             f"Total request tersimpan di arsip: <b>{result.total_visible_entries}</b>\n\n"
                             "<i>Notifikasi berikutnya dikirim hanya saat ada request baru di atas atau request hilang di tengah.</i>"
                         )
-                        await _deliver_user_notification(bot, session, board.owner_id, summary, "request_board", markup)
+                        await _deliver_user_notification(bot, session, board.owner_id, summary, "request_board", markup, board_id=board.id)
                     elif result.archived_count > 0 or result.deleted_entries:
                         await _notify_board_changes(bot, session, board, result, event_time)
                 except FloodWaitError as exc:

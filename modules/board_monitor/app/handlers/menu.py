@@ -14,7 +14,7 @@ from aiogram.types import (
 
 from app.access_service import get_user_rank, is_owner, is_staff, rank_badge
 from app.database import get_session_factory
-from app.handlers.ui import render_callback
+from app.handlers.ui import render_callback, styled_button
 from app.plan_service import get_effective_plan, get_plan
 from app.template_service import ensure_default_templates, render_message
 
@@ -22,26 +22,23 @@ router = Router(name="suite_menu")
 
 
 def _menu_keyboard(staff_role: str | None = None) -> InlineKeyboardMarkup:
-    """Top-level menu: Board Monitor, Scan WTB, Worker, Account, Support, Owner/Admin Panel."""
+    """Top-level menu: clean styled buttons for core v3 features."""
     rows = [
         [
-            InlineKeyboardButton(text="📌 Board Monitor", callback_data="menu:boards"),
-            InlineKeyboardButton(text="🔎 Scan WTB", callback_data="menu:keywords"),
+            styled_button("📌 Board Monitor", callback_data="menu:boards", style="primary"),
+            styled_button("🔎 Scan WTB", callback_data="menu:keywords", style="primary"),
         ],
+        [styled_button("🔌 Akun Pemantau", callback_data="worker:panel")],
         [
-            InlineKeyboardButton(text="🔌 Akun Pemantau", callback_data="worker:panel"),
-            InlineKeyboardButton(text="📍 Tujuan Notif", callback_data="dest:panel"),
+            styled_button("👤 Akun Saya", callback_data="suite:account"),
+            styled_button("👑 Membership", callback_data="suite:membership"),
         ],
-        [
-            InlineKeyboardButton(text="👤 Akun Saya", callback_data="suite:account"),
-            InlineKeyboardButton(text="👑 Membership", callback_data="suite:membership"),
-        ],
-        [InlineKeyboardButton(text="📩 Hubungi Owner", callback_data="suite:contact_owner")],
+        [styled_button("📩 Hubungi Owner", callback_data="suite:contact_owner")],
     ]
     if staff_role == "owner":
-        rows.append([InlineKeyboardButton(text="👑 Panel Owner", callback_data="owner:panel")])
+        rows.append([styled_button("👑 Panel Owner", callback_data="owner:panel", style="success")])
     elif staff_role == "admin":
-        rows.append([InlineKeyboardButton(text="🛡 Panel Admin", callback_data="owner:panel")])
+        rows.append([styled_button("🛡 Panel Admin", callback_data="owner:panel", style="success")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -277,10 +274,15 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
             "Kelola MasterPoll Request Board & arsip rekapan:"
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="➕ Tambah Board", callback_data="board_add:start")],
-            [InlineKeyboardButton(text="📋 Daftar & Arsip Board", callback_data="board_list")],
-            [InlineKeyboardButton(text="🔌 Akun Pemantau (Worker)", callback_data="worker:panel")],
-            [InlineKeyboardButton(text="↩ Menu Utama", callback_data="suite:home")],
+            [
+                styled_button("➕ Tambah Board", callback_data="board_add:start", style="success"),
+                styled_button("📋 Daftar & Arsip", callback_data="board_list", style="primary"),
+            ],
+            [
+                styled_button("📍 Tujuan Notif Board", callback_data="dest:mod:request_board"),
+                styled_button("🔌 Akun Pemantau", callback_data="worker:panel"),
+            ],
+            [styled_button("↩ Menu Utama", callback_data="suite:home")],
         ])
     elif action == "keywords":
         text = (
@@ -300,8 +302,11 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
                 InlineKeyboardButton(text="🚫 Tambah Banned", callback_data="kw_ui:add_banned"),
                 InlineKeyboardButton(text="📋 Daftar Banned", callback_data="kw_ui:list_banned"),
             ],
-            [InlineKeyboardButton(text="🔌 Akun Pemantau (Worker)", callback_data="worker:panel")],
-            [InlineKeyboardButton(text="↩ Menu Utama", callback_data="suite:home")],
+            [
+                styled_button("📍 Tujuan Notif WTB", callback_data="dest:mod:keyword_alert"),
+                styled_button("🔌 Akun Pemantau", callback_data="worker:panel"),
+            ],
+            [styled_button("↩ Menu Utama", callback_data="suite:home")],
         ])
     elif action == "help":
         factory = get_session_factory()

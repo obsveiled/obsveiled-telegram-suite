@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from sqlalchemy import delete, func, or_, select
 
 from app.database import MonitoringIdentity, RequestBoard, RequestEntry, get_session_factory
-from app.handlers.ui import render_callback
+from app.handlers.ui import render_callback, short_label, styled_button
 from app.plan_service import get_effective_plan, get_plan
 from app.template_service import ensure_default_templates, render_message
 
@@ -296,7 +296,10 @@ async def list_my_boards(message: Message) -> None:
     await message.answer(text, parse_mode="HTML", reply_markup=markup, disable_web_page_preview=True)
 
 
-async def _build_boards_view(owner_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
+async def _build_boards_view(
+    owner_id: int, page: int = 1, page_size: int = 5
+) -> tuple[str, InlineKeyboardMarkup]:
+    page = max(1, page)
     factory = get_session_factory()
     async with factory() as session:
         plan_name, plan = await _get_user_plan(session, owner_id)
@@ -315,72 +318,137 @@ async def _build_boards_view(owner_id: int) -> tuple[str, InlineKeyboardMarkup |
                 .order_by(RequestBoard.id)
                 .limit(plan.max_boards)
             )).all())
-        rows = []
-        kb_rows = []
-        for idx, board in enumerate(boards, start=1):
+        if not boards:
+            return (
+                "Kamu belum memiliki Request Board.",
+                InlineKeyboardMarkup(inline_keyboard=[
+                    [styled_button("➕ Tambah Board", callback_data="board_add:start", style="success")],
+                    [styled_button("↩ Kembali", callback_data="menu:boards")],
+                ]),
+            )
+        total = len(boards)
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        if page > total_pages:
+            page = total_pages
+        slice_boards = boards[(page - 1) * page_size : page * page_size]
+        kb_rows: list[list[InlineKeyboardButton]] = []
+        for board in slice_boards:
             count = await session.scalar(select(func.count()).select_from(RequestEntry).where(
                 RequestEntry.board_id == board.id
             ))
-            deleted_count = await session.scalar(select(func.count()).select_from(RequestEntry).where(
-                RequestEntry.board_id == board.id,
-                RequestEntry.is_deleted.is_(True),
-            ))
             if not board.is_active:
-                status = "⏸ Nonaktif"
-            elif not plan.request_board:
-                status = "⏸ Fitur tidak aktif di paket"
-            elif board.id not in allowed_ids:
-                status = f"⏸ Di luar kuota {plan.max_boards} board"
+                icon = "⏸"
+            elif not plan.request_board or board.id not in allowed_ids:
+                icon = "⏸"
             else:
-                status = "🟢 Aktif dipantau"
-            link = _format_board_link(board.chat_id, board.message_id, board.chat_username)
-            del_info = f" ({deleted_count} hilang)" if deleted_count else ""
-            rows.append(
-                f"<b>{idx}. {html.escape(board.source_name or 'Request Board')}</b> — <a href=\"{link}\">Buka Board</a>\n"
-                f"  {status} · {count} request{del_info} · "
-                f"Akun: {'System' if board.monitoring_identity == 'system' else 'Pribadi'}"
+                icon = "🟢"
+            label = short_label(board.source_name or "Request Board", max_len=20)
+            kb_rows.append([
+                styled_button(
+                    f"{icon} {label} · {count} req",
+                    callback_data=f"board_view:{board.id}",
+                )
+            ])
+    nav_row: list[InlineKeyboardButton] = []
+    if page > 1:
+        nav_row.append(styled_button("⬅️ Prev", callback_data=f"board_list_p:{page - 1}"))
+    if page < total_pages:
+        nav_row.append(styled_button("Next ➡️", callback_data=f"board_list_p:{page + 1}"))
+    if nav_row:
+        kb_rows.append(nav_row)
+    kb_rows.append([
+        styled_button("➕ Tambah Board", callback_data="board_add:start", style="success"),
+        styled_button("📥 Scan Semua", callback_data="board_rescan_all", style="primary"),
+    ])
+    kb_rows.append([
+        styled_button("↩ Kembali", callback_data="menu:boards"),
+    ])
+    page_note = f" (Hal {page}/{total_pages})" if total_pages > 1 else ""
+    text = (
+        f"<b>📌 Request Board Kamu ({plan_name.upper()})</b>{page_note}\n"
+        f"Total board: <b>{total}</b>\n\n"
+        "<i>Pilih salah satu board untuk lihat arsip, scan ulang, nonaktifkan, atau hapus:</i>"
+    )
+    return text, InlineKeyboardMarkup(inline_keyboard=kb_rows)
+
+
+async def _build_board_detail_view(
+    owner_id: int, board_id: int
+) -> tuple[str, InlineKeyboardMarkup]:
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, board_id)
+        if board is None or board.owner_id != owner_id:
+            return (
+                "Board tidak ditemukan.",
+                InlineKeyboardMarkup(inline_keyboard=[
+                    [styled_button("↩ Daftar Board", callback_data="board_list")]
+                ]),
             )
-            kb_rows.append([
-                InlineKeyboardButton(
-                    text=f"📚 #{idx} Arsip ({count})",
-                    callback_data=f"board_arch:{board.id}:1",
-                ),
-                InlineKeyboardButton(
-                    text=f"📥 #{idx} Scan Ulang",
-                    callback_data=f"board_rescan:{board.id}",
-                ),
-            ])
-            kb_rows.append([
-                InlineKeyboardButton(
-                    text=f"⏸ #{idx} Nonaktifkan" if board.is_active else f"▶️ #{idx} Aktifkan",
-                    callback_data=f"board_off:{board.id}" if board.is_active else f"board_on:{board.id}",
-                ),
-                InlineKeyboardButton(
-                    text=f"🗑 #{idx} Hapus",
-                    callback_data=f"board_del_ask:{board.id}",
-                ),
-            ])
-    if not rows:
-        return (
-            "Kamu belum memiliki Request Board.",
-            InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="➕ Tambah Board", callback_data="board_add:start")],
-                [InlineKeyboardButton(text="↩ Kembali", callback_data="menu:boards")],
-            ]),
-        )
-    kb_rows.append([
-        InlineKeyboardButton(text="➕ Tambah Board", callback_data="board_add:start"),
-        InlineKeyboardButton(text="📥 Scan Ulang Semua", callback_data="board_rescan_all"),
-    ])
-    kb_rows.append([
-        InlineKeyboardButton(text="↩ Kembali", callback_data="menu:boards"),
-    ])
-    text = f"<b>Request Board kamu ({plan_name.upper()})</b>\n\n" + "\n\n".join(rows)
+        _, plan = await _get_user_plan(session, owner_id)
+        count = await session.scalar(select(func.count()).select_from(RequestEntry).where(
+            RequestEntry.board_id == board.id
+        ))
+        deleted_count = await session.scalar(select(func.count()).select_from(RequestEntry).where(
+            RequestEntry.board_id == board.id,
+            RequestEntry.is_deleted.is_(True),
+        ))
+        if not board.is_active:
+            status = "⏸ Nonaktif"
+        elif not plan.request_board:
+            status = "⏸ Fitur tidak aktif di paket"
+        else:
+            status = "🟢 Aktif dipantau"
+        link = _format_board_link(board.chat_id, board.message_id, board.chat_username)
+        akun = "System" if board.monitoring_identity == "system" else "Pribadi"
+        name = board.source_name or "Request Board"
+        is_active = board.is_active
+        routes = list((await session.scalars(
+            select(BoardNotificationRoute).where(BoardNotificationRoute.board_id == board.id)
+        )).all())
+        route_labels: list[str] = []
+        if routes:
+            if any(r.target_type == "dm" for r in routes):
+                route_labels.append("DM Bot")
+            dest_ids = [r.destination_id for r in routes if r.target_type == "destination" and r.destination_id is not None]
+            if dest_ids:
+                dest_objs = list((await session.scalars(
+                    select(NotificationDestination).where(NotificationDestination.id.in_(dest_ids))
+                )).all())
+                route_labels.extend(short_label(d.chat_title, 18) for d in dest_objs)
+    route_str = ", ".join(route_labels) if route_labels else "Default Board Monitor"
+    del_line = f" ({deleted_count} hilang dari board)" if deleted_count else ""
+    text = (
+        f"<b>📌 {html.escape(name)}</b>\n\n"
+        f"Status: {status}\n"
+        f"Arsip: <b>{count} request</b>{del_line}\n"
+        f"Akun pemantau: <b>{akun}</b>\n"
+        f"Tujuan notif: <b>{html.escape(route_str)}</b>"
+    )
+    kb_rows = [
+        [
+            styled_button("🔗 Buka Board", url=link),
+            styled_button("📍 Tujuan Notif", callback_data=f"bdest:view:{board_id}", style="primary"),
+        ],
+        [
+            styled_button(f"📚 Arsip ({count})", callback_data=f"board_arch:{board_id}:1", style="primary"),
+            styled_button("📥 Scan Ulang", callback_data=f"board_rescan:{board_id}", style="primary"),
+        ],
+        [
+            styled_button(
+                "⏸ Nonaktifkan" if is_active else "▶️ Aktifkan",
+                callback_data=f"board_off:{board_id}" if is_active else f"board_on:{board_id}",
+                style=None if is_active else "success",
+            ),
+            styled_button("🗑 Hapus", callback_data=f"board_del_ask:{board_id}", style="danger"),
+        ],
+        [styled_button("↩ Daftar Board", callback_data="board_list")],
+    ]
     return text, InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
 
 async def _build_archive_view(
-    owner_id: int, board_id: int, page: int, page_size: int = 10
+    owner_id: int, board_id: int, page: int, page_size: int = 5
 ) -> tuple[str, InlineKeyboardMarkup | None]:
     page = max(1, page)
     factory = get_session_factory()
@@ -405,7 +473,7 @@ async def _build_archive_view(
             f"<b>📚 Arsip {html.escape(board.source_name or 'Request Board')}</b>\n"
             f"<a href=\"{link}\">Buka Board</a>\n\nBelum ada request yang tersimpan.",
             InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="🔙 Daftar Board", callback_data="board_list")
+                styled_button("↩ Detail Board", callback_data=f"board_view:{board_id}")
             ]]),
         )
     lines = [
@@ -435,7 +503,7 @@ async def _build_archive_view(
     kb_rows.append([
         InlineKeyboardButton(text="📥 Scan Ulang", callback_data=f"board_rescan:{board_id}"),
         InlineKeyboardButton(text="🔄 Refresh", callback_data=f"board_arch:{board_id}:{page}"),
-        InlineKeyboardButton(text="🔙 Daftar Board", callback_data="board_list"),
+        styled_button("↩ Detail Board", callback_data=f"board_view:{board_id}"),
     ])
     return "\n\n".join(lines), InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
@@ -446,6 +514,32 @@ async def cb_board_list(callback: CallbackQuery) -> None:
         await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
         return
     text, markup = await _build_boards_view(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("board_list_p:"))
+async def cb_board_list_page(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    raw_page = (callback.data or "").split(":", 1)[1]
+    page = int(raw_page) if raw_page.isdigit() else 1
+    text, markup = await _build_boards_view(callback.from_user.id, page=page)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("board_view:"))
+async def cb_board_view(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    raw_id = (callback.data or "").split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    text, markup = await _build_board_detail_view(callback.from_user.id, int(raw_id))
     await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
     await callback.answer()
 

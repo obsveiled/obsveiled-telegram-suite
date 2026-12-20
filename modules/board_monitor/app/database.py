@@ -268,6 +268,24 @@ class UserNotificationPreference(Base):
     )
 
 
+class BoardNotificationRoute(Base):
+    """Per-board custom notification routing (DM and/or specific groups/channels)."""
+
+    __tablename__ = "board_notification_routes"
+    __table_args__ = (
+        UniqueConstraint("board_id", "target_type", "destination_id", name="uq_board_notif_route"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    board_id: Mapped[int] = mapped_column(
+        ForeignKey("request_boards.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False)  # "dm" | "destination"
+    destination_id: Mapped[int | None] = mapped_column(
+        ForeignKey("notification_destinations.id", ondelete="CASCADE"), nullable=True
+    )
+
+
 class NotificationDestination(Base):
     """A user's selected group or channel for VIP notification delivery."""
 
