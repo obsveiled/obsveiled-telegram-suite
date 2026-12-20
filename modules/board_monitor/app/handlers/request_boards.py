@@ -1,5 +1,6 @@
 """User-facing Request Board registration and archive access."""
 from __future__ import annotations
+from app.plan_service import get_effective_plan, get_plan
 
 import re
 import html
@@ -254,7 +255,11 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
             parse_mode="HTML",
         )
     await callback.answer("Board diaktifkan kembali." if reactivated else "Board ditambahkan.")
-
+    
+async def _get_user_plan(session, user_id: int):
+    plan_name = await get_effective_plan(session, user_id)
+    plan = await get_plan(session, plan_name)
+    return plan_name, plan
 
 @router.message(Command("my_boards"))
 async def list_my_boards(message: Message) -> None:
