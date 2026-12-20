@@ -55,6 +55,7 @@ def _panel_keyboard(identities: list[MonitoringIdentity], viewer_is_owner: bool)
     ]
     if viewer_is_owner:
         rows[1].append(InlineKeyboardButton(text="👑 Kelola Rank", callback_data="ranks:open"))
+        rows.append([InlineKeyboardButton(text="📊 Master Excel (Semua Board)", callback_data="owner:master_xlsx")])
     for item in identities:
         toggle_label = f"⏸ Putuskan #{item.id}" if item.is_active else f"▶️ Aktifkan #{item.id}"
         type_label = f"👤 User #{item.id}" if item.identity_type == "system" else f"⚙️ Worker #{item.id}"

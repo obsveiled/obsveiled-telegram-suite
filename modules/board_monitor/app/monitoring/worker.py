@@ -38,6 +38,7 @@ from app.keyword_alert.service import (
     release_alert_delivery,
 )
 from app.request_board.archive_service import process_board_snapshot
+from app.request_board.gsheet_sync import append_board_entries_to_gsheet
 from app.request_board.parser import parse_masterpoll_entries
 from app.session_vault import load_monitoring_session
 from app.plan_service import get_effective_plan, get_plan
@@ -283,13 +284,17 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                     continue
                 await ensure_default_templates(session)
                 board_url = await _message_url(event)
-                board_markup = (
-                    InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(text="🔗 Buka Board", url=board_url)
-                    ]])
-                    if board_url else None
-                )
+                board_markup = InlineKeyboardMarkup(inline_keyboard=[[
+                    *([InlineKeyboardButton(text="🔗 Buka Board", url=board_url)] if board_url else []),
+                    InlineKeyboardButton(text="📚 Lihat Rekap", callback_data=f"grprekap:{board.id}:1"),
+                ]])
                 event_time = event.message.edit_date or datetime.now(timezone.utc)
+                if result.new_entries:
+                    asyncio.create_task(
+                        append_board_entries_to_gsheet(
+                            board.source_name, board.id, list(result.new_entries), observed_at=event_time
+                        )
+                    )
                 for entry in result.new_entries:
                     plan_name = await get_effective_plan(session, board.owner_id)
                     context = await _user_template_context(
@@ -376,8 +381,15 @@ async def _notify_board_changes(bot: Bot, session, board: RequestBoard, result, 
         internal_id = raw_id[4:] if raw_id.startswith("-100") else str(abs(board.chat_id))
         board_url = f"https://t.me/c/{internal_id}/{board.message_id}"
     board_markup = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🔗 Buka Board", url=board_url)
+        InlineKeyboardButton(text="🔗 Buka Board", url=board_url),
+        InlineKeyboardButton(text="📚 Lihat Rekap", callback_data=f"grprekap:{board.id}:1"),
     ]])
+    if result.new_entries:
+        asyncio.create_task(
+            append_board_entries_to_gsheet(
+                board.source_name, board.id, list(result.new_entries), observed_at=event_time
+            )
+        )
     for entry in result.new_entries:
         plan_name = await get_effective_plan(session, board.owner_id)
         context = await _user_template_context(session, board.owner_id, event_time, plan_name)

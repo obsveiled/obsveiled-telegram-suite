@@ -112,29 +112,36 @@ async def _build_module_view(owner_id: int, module: str) -> tuple[str, InlineKey
         )).all())
 
     label = MODULE_LABELS[module]
-    lines = [
-        f"<b>📍 Tujuan Notif — {label}</b>",
-        f"Mode kirim: <b>{VALID_MODES[mode]}</b>\n",
-    ]
-    kb_rows: list[list[InlineKeyboardButton]] = [
-        [
-            styled_button(
-                "DM Saja",
-                callback_data=f"dest:mode:{module}:dm_only",
-                style="success" if mode == "dm_only" else None,
-            ),
-            styled_button(
-                "Grup Saja",
-                callback_data=f"dest:mode:{module}:group_only",
-                style="success" if mode == "group_only" else None,
-            ),
-            styled_button(
-                "Keduanya",
-                callback_data=f"dest:mode:{module}:both",
-                style="success" if mode == "both" else None,
-            ),
+    if module == "request_board":
+        lines = [
+            "<b>📋 Daftar Grup / Channel Board</b>",
+            "<i>Kelola daftar grup/channel di sini. Untuk memilih board mana kirim ke grup mana atau ke DM, atur di dalam <b>Detail Board → 📍 Tujuan Notif</b>.</i>\n",
         ]
-    ]
+        kb_rows: list[list[InlineKeyboardButton]] = []
+    else:
+        lines = [
+            f"<b>📍 Tujuan Notif — {label}</b>",
+            f"Mode kirim: <b>{VALID_MODES[mode]}</b>\n",
+        ]
+        kb_rows = [
+            [
+                styled_button(
+                    "DM Saja",
+                    callback_data=f"dest:mode:{module}:dm_only",
+                    style="success" if mode == "dm_only" else None,
+                ),
+                styled_button(
+                    "Grup Saja",
+                    callback_data=f"dest:mode:{module}:group_only",
+                    style="success" if mode == "group_only" else None,
+                ),
+                styled_button(
+                    "Keduanya",
+                    callback_data=f"dest:mode:{module}:both",
+                    style="success" if mode == "both" else None,
+                ),
+            ]
+        ]
 
     if not items:
         lines.append(
@@ -158,7 +165,7 @@ async def _build_module_view(owner_id: int, module: str) -> tuple[str, InlineKey
                 )
             ])
 
-    if mode == "group_only" and not any(item.is_active for item in items):
+    if module != "request_board" and mode == "group_only" and not any(item.is_active for item in items):
         lines.append("\n⚠️ <i>Mode Grup Saja aktif, tapi belum ada grup/channel aktif.</i>")
 
     kb_rows.append([

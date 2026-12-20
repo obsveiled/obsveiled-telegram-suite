@@ -127,6 +127,13 @@ class RequestBoard(Base):
     last_snapshot_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     last_snapshot_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_gap_detected: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    daily_recap_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    daily_recap_time: Mapped[str] = mapped_column(String(5), default="21:00", nullable=False)
+    daily_recap_last_sent: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    weekly_recap_last_sent: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    monthly_recap_last_sent: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    chat_reset_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chat_reset_cutoff: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
@@ -452,6 +459,13 @@ def _apply_sqlite_column_migrations(sync_connection) -> None:
     migrations = {
         "request_boards": [
             ("chat_username", "VARCHAR(128)"),
+            ("daily_recap_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("daily_recap_time", "VARCHAR(5) NOT NULL DEFAULT '21:00'"),
+            ("daily_recap_last_sent", "VARCHAR(10)"),
+            ("weekly_recap_last_sent", "VARCHAR(10)"),
+            ("monthly_recap_last_sent", "VARCHAR(7)"),
+            ("chat_reset_days", "INTEGER"),
+            ("chat_reset_cutoff", "DATETIME"),
         ],
         "request_entries": [
             ("is_deleted", "BOOLEAN NOT NULL DEFAULT 0"),

@@ -442,6 +442,7 @@ async def _build_board_detail_view(
             ),
             styled_button("🗑 Hapus", callback_data=f"board_del_ask:{board_id}", style="danger"),
         ],
+        [styled_button("📊 Rekap & Excel Board", callback_data=f"brecap:view:{board_id}", style="success")],
         [styled_button("↩ Daftar Board", callback_data="board_list")],
     ]
     return text, InlineKeyboardMarkup(inline_keyboard=kb_rows)

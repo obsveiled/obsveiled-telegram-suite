@@ -27,6 +27,7 @@ from app.handlers.keyword_alert import router as keyword_alert_router
 from app.handlers.menu import router as menu_router
 from app.handlers.monitoring_accounts import router as monitoring_accounts_router
 from app.handlers.request_boards import router as request_boards_router
+from app.handlers.recap import router as recap_router
 from app.handlers.start import router as start_router
 from app.middleware import ForceJoinMiddleware, UserActivityMiddleware
 from app.plan_service import ensure_default_plans, get_effective_plan, get_plan
@@ -191,6 +192,7 @@ async def main(manage_database: bool = True) -> None:
     dispatcher.include_router(destinations_router)
     dispatcher.include_router(monitoring_accounts_router)
     dispatcher.include_router(request_boards_router)
+    dispatcher.include_router(recap_router)
     dispatcher.include_router(keyword_alert_router)
     dispatcher.include_router(menu_router)
 

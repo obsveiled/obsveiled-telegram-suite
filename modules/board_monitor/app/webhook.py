@@ -32,8 +32,10 @@ from app.handlers.owner_ranks import router as owner_ranks_router
 from app.handlers.owner_templates import router as owner_templates_router
 from app.handlers.support import router as support_router
 from app.handlers.request_boards import router as request_boards_router
+from app.handlers.recap import router as recap_router
 from app.handlers.start import router as start_router
 from app.main import daily_digest_notifier, vip_expiry_notifier
+from app.request_board.recap_scheduler import board_recap_scheduler
 from app.middleware import ForceJoinMiddleware, UserActivityMiddleware
 from app.plan_service import ensure_default_plans
 from app.template_service import ensure_default_templates
@@ -94,6 +96,7 @@ def build_dispatcher() -> Dispatcher:
         destinations_router,
         monitoring_accounts_router,
         request_boards_router,
+        recap_router,
         keyword_alert_router,
         menu_router,
     ):
@@ -125,6 +128,7 @@ async def start_board_monitor() -> None:
     background_tasks = [
         asyncio.create_task(vip_expiry_notifier(bot), name="vip-expiry-notifier"),
         asyncio.create_task(daily_digest_notifier(bot), name="daily-digest-notifier"),
+        asyncio.create_task(board_recap_scheduler(bot), name="board-recap-scheduler"),
     ]
     logger.info("Board Monitor dispatcher ready; updates are pulled over HTTPS.")
 
