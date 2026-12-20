@@ -27,6 +27,22 @@ router = Router(name="monitoring_accounts")
 logger = logging.getLogger(__name__)
 _login_clients: dict[int, TelegramClient] = {}
 _qr_tasks: dict[int, asyncio.Task] = {}
+_login_prompt_msgs: dict[int, list[tuple[int, int]]] = {}
+
+
+def _track_prompt_msg(user_id: int, chat_id: int, message_id: int) -> None:
+    _login_prompt_msgs.setdefault(user_id, []).append((chat_id, message_id))
+
+
+async def _clear_prompt_msgs(bot, user_id: int) -> None:
+    items = _login_prompt_msgs.pop(user_id, [])
+    if bot is None:
+        return
+    for chat_id, msg_id in items:
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=msg_id)
+        except Exception:
+            pass
 
 
 class TelegramConnect(StatesGroup):
@@ -81,6 +97,7 @@ async def _save_client(user_id: int, client: TelegramClient, message: Message, s
         )
     await client.disconnect()
     _login_clients.pop(user_id, None)
+    await _clear_prompt_msgs(message.bot, user_id)
     await state.clear()
     display_name = html.escape(account_name or "Akun Telegram")
     uname_line = f"\nUsername: @{html.escape(account_username)}" if account_username else ""
@@ -161,7 +178,7 @@ async def choose_login_method(callback: CallbackQuery, state: FSMContext) -> Non
                 await callback.message.delete()
             except Exception:
                 pass
-            await callback.message.answer_photo(
+            _tracked_qr = await callback.message.answer_photo(
                 BufferedInputFile(buffer.getvalue(), filename="telegram_login_qr.png"),
                 caption="📷 Pindai QR ini dari Telegram: Settings → Devices → Link Desktop Device. QR berlaku singkat.",
             )
@@ -391,6 +408,7 @@ async def receive_2fa_password(message: Message, state: FSMContext) -> None:
 async def cancel_connection(message: Message, state: FSMContext) -> None:
     if message.from_user:
         await _cancel_login(message.from_user.id, state)
+    await _clear_prompt_msgs(message.bot, message.from_user.id)
     await message.answer("Koneksi Telegram dibatalkan.")
 
 

@@ -195,7 +195,7 @@ async def show_account(callback: CallbackQuery) -> None:
     async with factory() as session:
         rank = await get_user_rank(session, callback.from_user.id)
         effective_plan = await get_effective_plan(session, callback.from_user.id)
-    plan = f"{rank_badge(rank)} ({effective_plan.capitalize()})"
+    plan = "👑 Owner (Akses Penuh)" if effective_plan == "owner" else f"{rank_badge(rank)} ({effective_plan.capitalize()})"
     name = html.escape(" ".join(part for part in (
         callback.from_user.first_name or "",
         callback.from_user.last_name or "",
@@ -269,26 +269,36 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     action = (callback.data or "").split(":", 1)[1]
     if action == "boards":
         text = (
-            "<b>📌 Request Board</b>\n"
-            "• /add_board — tambah MasterPoll board\n"
-            "• /my_boards — lihat daftar dan jumlah arsip\n"
-            "• /board_archive ID [HALAMAN] — buka arsip\n"
-            "• /remove_board ID — nonaktifkan board"
+            "<b>📌 Request Board</b>\n\n"
+            "Pilih aksi di bawah untuk mengelola MasterPoll Request Board:"
         )
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="➕ Tambah Board", callback_data="board_add:start")],
+            [InlineKeyboardButton(text="📋 Daftar & Arsip Board", callback_data="board_list")],
+            [InlineKeyboardButton(text="🔌 Akun Pemantau (Worker)", callback_data="worker:panel")],
+            [InlineKeyboardButton(text="↩ Board Monitor", callback_data="suite:board_monitor")],
+        ])
     elif action == "keywords":
         text = (
-            "<b>🔔 Keyword Alert</b>\n"
-            "• /keyword_source_add — tambah base channel\n"
-            "• /keyword_add KATA — tambah keyword\n"
-            "• /keyword_link ID_KEYWORD ID_SUMBER — hubungkan\n"
-            "• /my_keywords — lihat keyword\n"
-            "• /my_keyword_sources — lihat sumber\n"
-            "• /keyword_toggle ID on|off — aktif/nonaktifkan keyword\n"
-            "• /keyword_source_toggle ID on|off — aktif/nonaktifkan sumber\n"
-            "• /connect_telegram — hubungkan akun pribadi dengan skrip lokal terenkripsi\n"
-            "• /my_monitoring_accounts — lihat akun pemantau pribadi\n"
-            "• /disconnect_telegram — hentikan penggunaan akun pribadi"
+            "<b>🔔 Keyword Alert (Menfess Monitor)</b>\n\n"
+            "Pilih aksi di bawah — tidak perlu hafal command panjang:"
         )
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(text="➕ Tambah Sumber", callback_data="kw_ui:add_source"),
+                InlineKeyboardButton(text="📋 Daftar Sumber", callback_data="kw_ui:list_sources"),
+            ],
+            [
+                InlineKeyboardButton(text="➕ Tambah Keyword", callback_data="kw_ui:add_kw"),
+                InlineKeyboardButton(text="🔑 Daftar Keyword", callback_data="kw_ui:list_kw"),
+            ],
+            [
+                InlineKeyboardButton(text="🚫 Tambah Banned", callback_data="kw_ui:add_banned"),
+                InlineKeyboardButton(text="📋 Daftar Banned", callback_data="kw_ui:list_banned"),
+            ],
+            [InlineKeyboardButton(text="🔌 Akun Pemantau (Worker)", callback_data="worker:panel")],
+            [InlineKeyboardButton(text="↩ Board Monitor", callback_data="suite:board_monitor")],
+        ])
     elif action == "help":
         factory = get_session_factory()
         async with factory() as session:
@@ -296,10 +306,9 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
             text = await render_message(
                 session, "help", _user_context(callback.from_user)
             )
+        markup = _board_menu_keyboard()
     else:
         await callback.answer("Menu tidak tersedia.", show_alert=True)
         return
-    await render_callback(
-        callback, text, parse_mode="HTML", reply_markup=_board_menu_keyboard()
-    )
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
     await callback.answer()

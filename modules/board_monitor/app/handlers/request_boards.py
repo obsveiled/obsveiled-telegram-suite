@@ -54,7 +54,32 @@ async def start_add_board(message: Message, state: FSMContext) -> None:
         "Contoh link privat: <code>https://t.me/c/123456789/123</code>\n\n"
         "Pilih akun monitoring yang sudah bergabung dan dapat membaca sumber tersebut.",
         parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="↩ Kembali", callback_data="menu:boards")
+        ]]),
     )
+
+
+@router.callback_query(F.data == "board_add:start")
+async def cb_start_add_board(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(AddBoard.waiting_for_link)
+    await render_callback(
+        callback,
+        "📌 <b>Tambah Request Board</b>\n"
+        "Kirim link pesan MasterPoll yang ingin dipantau.\n\n"
+        "Contoh link publik: <code>https://t.me/nama_grup/123</code>\n"
+        "Contoh link privat: <code>https://t.me/c/123456789/123</code>\n\n"
+        "Kirim /cancel untuk batal.",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="↩ Kembali", callback_data="menu:boards")
+        ]]),
+    )
+    await callback.answer()
 
 
 @router.message(AddBoard.waiting_for_link)
@@ -357,7 +382,17 @@ async def _build_boards_view(owner_id: int) -> tuple[str, InlineKeyboardMarkup |
                 ))
             kb_rows.append(action_row)
     if not rows:
-        return "Kamu belum memiliki Request Board. Gunakan /add_board untuk menambahkan.", None
+        return (
+            "Kamu belum memiliki Request Board.",
+            InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="➕ Tambah Board", callback_data="board_add:start")],
+                [InlineKeyboardButton(text="↩ Kembali", callback_data="menu:boards")],
+            ]),
+        )
+    kb_rows.append([
+        InlineKeyboardButton(text="➕ Tambah Board", callback_data="board_add:start"),
+        InlineKeyboardButton(text="↩ Kembali", callback_data="menu:boards"),
+    ])
     text = f"<b>Request Board kamu ({plan_name.upper()})</b>\n\n" + "\n\n".join(rows)
     return text, InlineKeyboardMarkup(inline_keyboard=kb_rows)
 

@@ -277,17 +277,69 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                     )
 
 
-async def _seed_new_board_snapshots(client: TelegramClient, identity_label: str) -> None:
-    """Capture a baseline for newly registered boards without archiving old entries."""
+async def _notify_board_changes(
+    bot: Bot,
+    session,
+    board: RequestBoard,
+    result,
+    event_time: datetime,
+) -> None:
+    if result.archived_count == 0 and not result.deleted_entries:
+        return
+    await ensure_default_templates(session)
+    if board.chat_username:
+        board_url = f"https://t.me/{board.chat_username.lstrip('@')}/{board.message_id}"
+    else:
+        raw_id = str(board.chat_id)
+        internal_id = raw_id[4:] if raw_id.startswith("-100") else str(abs(board.chat_id))
+        board_url = f"https://t.me/c/{internal_id}/{board.message_id}"
+    board_markup = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🔗 Buka Board", url=board_url)
+    ]])
+    for entry in result.new_entries:
+        plan_name = await get_effective_plan(session, board.owner_id)
+        context = await _user_template_context(
+            session, board.owner_id, event_time, plan_name
+        )
+        context.update({
+            "GROUPNAME": board.source_name or "",
+            "BOARD_NAME": board.source_name or str(board.message_id),
+            "REQUEST_TEXT": entry[:2400],
+            "EVENT_TIME": _format_time(event_time, get_settings().timezone),
+        })
+        text = await render_message(session, "board_new_request", context)
+        await _deliver_user_notification(
+            bot, session, board.owner_id, text, "request_board", board_markup
+        )
+    for deleted_entry in result.deleted_entries:
+        del_text = (
+            f"🗑 <b>Request dihapus dari board</b>\n"
+            f"Board: <b>{html.escape(board.source_name or 'Request Board')}</b>\n"
+            f"Waktu: {_format_time(event_time, get_settings().timezone)}\n\n"
+            f"<blockquote>{html.escape(deleted_entry[:2400])}</blockquote>\n\n"
+            "<i>Request tetap disimpan di arsip dengan label Terhapus.</i>"
+        )
+        await _deliver_user_notification(
+            bot, session, board.owner_id, del_text, "request_board", board_markup
+        )
+
+
+async def _poll_board_snapshots(
+    bot: Bot,
+    client: TelegramClient,
+    identity_label: str,
+    only_unseeded: bool = False,
+) -> None:
+    """Scan active boards: initial scan archives entries with 1 summary; subsequent scans diff & notify."""
     factory = get_session_factory()
     async with factory() as session:
-        boards = list((await session.scalars(
-            select(RequestBoard).where(
-                RequestBoard.monitoring_identity == identity_label,
-                RequestBoard.is_active.is_(True),
-                RequestBoard.last_snapshot_at.is_(None),
-            )
-        )).all())
+        query = select(RequestBoard).where(
+            RequestBoard.monitoring_identity == identity_label,
+            RequestBoard.is_active.is_(True),
+        )
+        if only_unseeded:
+            query = query.where(RequestBoard.last_snapshot_at.is_(None))
+        boards = list((await session.scalars(query)).all())
         if not boards:
             return
         allowed_board_ids = await _allowed_request_board_ids(session)
@@ -295,42 +347,76 @@ async def _seed_new_board_snapshots(client: TelegramClient, identity_label: str)
         loop = asyncio.get_running_loop()
         for board in boards:
             board_id = board.id
-            chat_id = board.chat_id
-            message_id = board.message_id
             if loop.time() < _seed_retry_after.get(board_id, 0):
                 continue
-            try:
-                message = await client.get_messages(chat_id, ids=message_id)
-                if message is None:
-                    _seed_retry_after[board_id] = loop.time() + 60
-                    logger.warning(
-                        "Board baseline unavailable (board_id=%s, chat_id=%s, message_id=%s)",
-                        board_id, chat_id, message_id,
+            lock = _board_locks.setdefault(board_id, asyncio.Lock())
+            async with lock:
+                try:
+                    message = await client.get_messages(board.chat_id, ids=board.message_id)
+                    if message is None:
+                        _seed_retry_after[board_id] = loop.time() + 60
+                        logger.warning(
+                            "Board message unavailable (board_id=%s, chat_id=%s, message_id=%s)",
+                            board_id, board.chat_id, board.message_id,
+                        )
+                        continue
+                    event_time = message.edit_date or message.date or datetime.now(timezone.utc)
+                    is_first_scan = (
+                        board.last_snapshot_at is None
+                        and (board.last_snapshot_json or "[]").strip() in {"", "[]"}
                     )
-                    continue
-                entries = parse_masterpoll_entries(message.message)
-                board.last_snapshot_json = json.dumps(entries, ensure_ascii=False)
-                board.last_snapshot_at = message.date or datetime.now(timezone.utc)
-                await session.commit()
-                _seed_retry_after.pop(board_id, None)
-                logger.info("Board baseline captured (board_id=%s, entries=%s)", board_id, len(entries))
-            except FloodWaitError as exc:
-                await session.rollback()
-                _seed_retry_after[board_id] = loop.time() + max(30, exc.seconds)
-                logger.warning(
-                    "FloodWait while seeding board_id=%s; retrying after %s seconds",
-                    board_id, exc.seconds,
-                )
-            except Exception:
-                await session.rollback()
-                _seed_retry_after[board_id] = loop.time() + 60
-                logger.exception("Could not capture board baseline (board_id=%s)", board_id)
+                    result = await process_board_snapshot(
+                        session, board_id, message.message, message.id, event_time
+                    )
+                    _seed_retry_after.pop(board_id, None)
+                    if is_first_scan:
+                        board_url = (
+                            f"https://t.me/{board.chat_username.lstrip('@')}/{board.message_id}"
+                            if board.chat_username
+                            else f"https://t.me/c/{str(board.chat_id)[4:] if str(board.chat_id).startswith('-100') else abs(board.chat_id)}/{board.message_id}"
+                        )
+                        markup = InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(text="🔗 Buka Board", url=board_url)
+                        ]])
+                        summary = (
+                            f"✅ <b>Scan awal selesai!</b>\n"
+                            f"Board: <b>{html.escape(board.source_name or 'Request Board')}</b>\n"
+                            f"Total request tersimpan di arsip: <b>{result.total_visible_entries}</b>\n\n"
+                            "<i>Notifikasi berikutnya akan dikirim hanya saat ada request baru atau terhapus.</i>"
+                        )
+                        await _deliver_user_notification(
+                            bot, session, board.owner_id, summary, "request_board", markup
+                        )
+                        logger.info("Board initial scan completed (board_id=%s, entries=%s)", board_id, result.total_visible_entries)
+                    elif result.archived_count > 0 or result.deleted_entries:
+                        await _notify_board_changes(bot, session, board, result, event_time)
+                        logger.info(
+                            "Board polled changes (board_id=%s, new=%s, deleted=%s)",
+                            board_id, result.archived_count, len(result.deleted_entries),
+                        )
+                except FloodWaitError as exc:
+                    await session.rollback()
+                    _seed_retry_after[board_id] = loop.time() + max(30, exc.seconds)
+                    logger.warning(
+                        "FloodWait while polling board_id=%s; retrying after %s seconds",
+                        board_id, exc.seconds,
+                    )
+                except Exception:
+                    await session.rollback()
+                    _seed_retry_after[board_id] = loop.time() + 60
+                    logger.exception("Could not poll board_id=%s", board_id)
 
 
-async def _seed_loop(client: TelegramClient, identity_label: str) -> None:
-    """Discover boards added while this worker process is already running."""
+async def _seed_loop(bot: Bot, client: TelegramClient, identity_label: str) -> None:
+    """Fast discovery for new/recheck boards (5s) + periodic fallback poll (30s)."""
+    last_full_poll = 0.0
+    loop = asyncio.get_running_loop()
     while True:
-        await _seed_new_board_snapshots(client, identity_label)
+        now = loop.time()
+        do_full = (now - last_full_poll) >= 30.0
+        await _poll_board_snapshots(bot, client, identity_label, only_unseeded=not do_full)
+        if do_full:
+            last_full_poll = now
         await asyncio.sleep(5)
 
 
@@ -498,7 +584,7 @@ async def run_worker(manage_database: bool = True) -> None:
             raise
         clients[identity_id] = client
         # One task performs the initial baseline and then periodic discovery; no duplicate seeding.
-        seed_tasks[identity_id] = asyncio.create_task(_seed_loop(client, label))
+        seed_tasks[identity_id] = asyncio.create_task(_seed_loop(bot, client, label))
         run_tasks[identity_id] = asyncio.create_task(client.run_until_disconnected())
         logger.info("Monitoring identity '%s' connected.", label)
 
@@ -571,7 +657,7 @@ async def run_worker(manage_database: bool = True) -> None:
                     client = clients[identity_id]
                     label = next((item[1] for item in identity_data if item[0] == identity_id), None)
                     if label:
-                        seed_tasks[identity_id] = asyncio.create_task(_seed_loop(client, label))
+                        seed_tasks[identity_id] = asyncio.create_task(_seed_loop(bot, client, label))
 
             if loop.time() - last_heartbeat >= 30:
                 status = "online" if clients else "offline"

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -34,6 +35,18 @@ PLAN_DEFAULTS = {
         "request_board": True,
     },
 }
+OWNER_UNLIMITED_PLAN = SimpleNamespace(
+    plan_name="owner",
+    max_boards=999_999,
+    max_keyword_sources=999_999,
+    max_keywords=999_999,
+    allow_dm=True,
+    allow_groups=True,
+    allow_channels=True,
+    daily_digest=True,
+    keyword_alert=True,
+    request_board=True,
+)
 EDITABLE_LIMITS = {"max_boards", "max_keyword_sources", "max_keywords"}
 EDITABLE_FEATURES = {
     "allow_dm", "allow_groups", "allow_channels",
@@ -55,6 +68,8 @@ async def ensure_default_plans(session: AsyncSession) -> None:
 
 
 async def get_plan(session: AsyncSession, name: str) -> PlanSetting:
+    if name == "owner":
+        return OWNER_UNLIMITED_PLAN
     if name not in PLAN_DEFAULTS:
         raise KeyError(f"Unknown plan: {name}")
     await ensure_default_plans(session)
@@ -83,7 +98,7 @@ async def update_plan_value(
 async def get_effective_plan(session: AsyncSession, user_id: int) -> str:
     """Return vip for Owner/Admin or active VIP; expiry falls back to Basic."""
     if user_id in get_settings().owner_ids:
-        return "vip"
+        return "owner"
     role = await session.get(UserRole, user_id)
     if role is not None and role.role == "admin":
         return "vip"
