@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import re
 from datetime import datetime, timezone
 
 from aiogram import F, Router
@@ -219,6 +220,65 @@ async def _build_dest_detail_view(
     return text, markup
 
 
+_PUBLIC_CHAT_RE = re.compile(r"^(?:https?://)?t\.me/([A-Za-z0-9_]+)(?:/\d+)?/?$", re.IGNORECASE)
+_PRIVATE_LINK_RE = re.compile(r"(?:https?://)?t\.me/c/([0-9]+)(?:/\d+)?", re.IGNORECASE)
+_INVITE_LINK_RE = re.compile(r"(?:https?://)?t\.me/(?:\+|joinchat/)", re.IGNORECASE)
+
+
+async def _resolve_target_chat(message: Message, raw_target: str):
+    """Accept forward, t.me link, t.me/c/... link, @username, username, or numeric ID."""
+    fwd_chat = getattr(message, "forward_from_chat", None)
+    if fwd_chat is not None:
+        return await message.bot.get_chat(fwd_chat.id), None
+
+    cleaned = raw_target.strip()
+    if not cleaned:
+        return None, "Kirim link grup/channel (<code>t.me/...</code>), <code>@username</code>, atau forward 1 pesan dari grup/channel tersebut."
+
+    if _INVITE_LINK_RE.search(cleaned):
+        return (
+            None,
+            "Link undangan privat (<code>t.me/+...</code>) tidak bisa dibaca bot.\n"
+            "Solusinya: <b>forward 1 pesan</b> dari grup/channel itu ke sini, atau kirim <b>link salah satu pesan</b> (<code>t.me/c/...</code>).",
+        )
+
+    candidates: list[str | int] = []
+    priv = _PRIVATE_LINK_RE.search(cleaned)
+    pub = _PUBLIC_CHAT_RE.match(cleaned)
+    if priv:
+        candidates.append(int(f"-100{priv.group(1)}"))
+    elif pub:
+        candidates.append(f"@{pub.group(1)}")
+    elif cleaned.lstrip("-").isdigit():
+        num = abs(int(cleaned))
+        # Try exact first, then supergroup -100 prefix, then negative group ID
+        candidates.append(int(cleaned))
+        if not cleaned.startswith("-100"):
+            candidates.append(int(f"-100{num}"))
+        if not cleaned.startswith("-"):
+            candidates.append(-num)
+    else:
+        uname = cleaned if cleaned.startswith("@") else f"@{cleaned.lstrip('@')}"
+        candidates.append(uname)
+
+    seen = set()
+    for ref in candidates:
+        if ref in seen:
+            continue
+        seen.add(ref)
+        try:
+            chat = await message.bot.get_chat(ref)
+            return chat, None
+        except Exception:
+            continue
+    return (
+        None,
+        "Grup/channel tidak bisa diakses. Pastikan <b>bot sudah join</b> ke sana, lalu kirim:\n"
+        "• <code>@username</code> atau <code>https://t.me/username</code> (publik)\n"
+        "• Link 1 pesan (<code>t.me/c/...</code>) atau <b>forward 1 pesan</b> dari grup/channel (privat).",
+    )
+
+
 async def _register_destination(
     message: Message,
     owner_id: int,
@@ -227,16 +287,10 @@ async def _register_destination(
 ) -> tuple[bool, str]:
     if module not in MODULE_LABELS:
         module = "request_board"
-    target = raw_target.strip()
-    if not target:
-        return False, "Kirim <code>@username</code> atau <code>-100...</code> chat ID grup/channel."
+    chat, err = await _resolve_target_chat(message, raw_target)
+    if err is not None or chat is None:
+        return False, err or "Grup/channel tidak bisa diakses."
     try:
-        chat_ref = (
-            int(target)
-            if target.lstrip("-").isdigit()
-            else (target if target.startswith("@") else f"@{target}")
-        )
-        chat = await message.bot.get_chat(chat_ref)
         chat_type = chat.type.value if hasattr(chat.type, "value") else str(chat.type)
         if chat_type in {"group", "supergroup"}:
             destination_type = "group"
@@ -372,7 +426,9 @@ async def cb_dest_add(callback: CallbackQuery, state: FSMContext) -> None:
         callback,
         f"<b>➕ Tambah Grup / Channel — {MODULE_LABELS[module]}</b>\n\n"
         "Pastikan <b>bot sudah ditambahkan (join)</b> ke grup/channel tujuan dan punya izin kirim pesan.\n\n"
-        "Kirim <code>@username</code> atau <code>-100...</code> chat ID grup/channel:",
+        "Kirim salah satu ini:\n"
+        "• Link/username publik: <code>@username</code> atau <code>https://t.me/username</code>\n"
+        "• Grup/channel privat: <b>forward 1 pesan</b> dari sana ke chat ini atau kirim link pesannya (<code>t.me/c/...</code>)",
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [styled_button("↩ Batal", callback_data=f"dest:mod:{module}")],
@@ -386,7 +442,7 @@ async def handle_dest_target(message: Message, state: FSMContext) -> None:
     if message.from_user is None or message.chat.type != "private":
         return
     raw_text = (message.text or "").strip()
-    if raw_text.startswith("/"):
+    if not getattr(message, "forward_from_chat", None) and raw_text.startswith("/"):
         await state.clear()
         return
     data = await state.get_data()
