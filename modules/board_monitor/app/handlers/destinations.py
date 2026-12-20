@@ -164,7 +164,7 @@ async def _build_module_view(owner_id: int, module: str) -> tuple[str, InlineKey
         styled_button("➕ Tambah Grup / Channel", callback_data=f"dest:add:{module}", style="success"),
     ])
     kb_rows.append([
-        styled_button("↩ Kembali", callback_data="dest:panel"),
+        styled_button("↩ Kembali", callback_data="menu:boards" if module == "request_board" else "menu:keywords"),
     ])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=kb_rows)
 

@@ -11,7 +11,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import delete, func, or_, select
 
-from app.database import MonitoringIdentity, RequestBoard, RequestEntry, get_session_factory
+from app.database import BoardNotificationRoute, MonitoringIdentity, NotificationDestination, RequestBoard, RequestEntry, get_session_factory
 from app.handlers.ui import render_callback, short_label, styled_button
 from app.plan_service import get_effective_plan, get_plan
 from app.template_service import ensure_default_templates, render_message
