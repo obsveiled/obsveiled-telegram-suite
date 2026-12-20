@@ -302,6 +302,77 @@ class PendingSessionTransfer(Base):
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+
+class UserRole(Base):
+    """Persistent elevated role assignments (currently 'admin'); Owner stays in env."""
+
+    __tablename__ = "user_roles"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    granted_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class ForceJoinChannel(Base):
+    """Channel/group users must join before using the bot; null expiry means permanent."""
+
+    __tablename__ = "force_join_channels"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    chat_ref: Mapped[str] = mapped_column(String(128), nullable=False)
+    chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    invite_url: Mapped[str] = mapped_column(String(512), default="", nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    added_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+
+class SupportMessage(Base):
+    """Maps a message forwarded to an Owner chat back to the originating user."""
+
+    __tablename__ = "support_messages"
+    __table_args__ = (
+        UniqueConstraint("owner_chat_id", "owner_message_id", name="uq_support_owner_msg"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    user_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    owner_chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    owner_message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+
+class BroadcastLog(Base):
+    """Audit record for broadcasts sent by Owner or Admin."""
+
+    __tablename__ = "broadcast_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    sender_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    target_rank: Mapped[str] = mapped_column(String(16), nullable=False)
+    total_recipients: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    sent_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
 _engine = None
 _session_factory = None
 

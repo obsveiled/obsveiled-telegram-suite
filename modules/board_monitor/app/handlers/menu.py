@@ -12,7 +12,7 @@ from aiogram.types import (
     Message,
 )
 
-from app.config import get_settings
+from app.access_service import get_user_rank, is_owner, is_staff, rank_badge
 from app.database import get_session_factory
 from app.handlers.ui import render_callback
 from app.plan_service import get_effective_plan, get_plan
@@ -21,9 +21,9 @@ from app.template_service import ensure_default_templates, render_message
 router = Router(name="suite_menu")
 
 
-def _menu_keyboard() -> InlineKeyboardMarkup:
+def _menu_keyboard(staff_role: str | None = None) -> InlineKeyboardMarkup:
     """Top-level menu shown by /start and /menu."""
-    return InlineKeyboardMarkup(inline_keyboard=[
+    rows = [
         [InlineKeyboardButton(text="🔗 Public Link Scanner", callback_data="suite:public_scanner")],
         [InlineKeyboardButton(text="📊 Board Monitor", callback_data="suite:board_monitor")],
         [InlineKeyboardButton(text="🗂 Group & Channel Manager", callback_data="suite:group_manager")],
@@ -31,7 +31,25 @@ def _menu_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="👤 Akun Saya", callback_data="suite:account"),
             InlineKeyboardButton(text="👑 Membership", callback_data="suite:membership"),
         ],
-    ])
+        [InlineKeyboardButton(text="📩 Hubungi Owner", callback_data="suite:contact_owner")],
+    ]
+    if staff_role == "owner":
+        rows.append([InlineKeyboardButton(text="👑 Panel Owner", callback_data="owner:panel")])
+    elif staff_role == "admin":
+        rows.append([InlineKeyboardButton(text="🛡 Panel Admin", callback_data="owner:panel")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _staff_role_for(user_id: int | None) -> str | None:
+    if user_id is None:
+        return None
+    if is_owner(user_id):
+        return "owner"
+    factory = get_session_factory()
+    async with factory() as session:
+        if await is_staff(session, user_id):
+            return "admin"
+    return None
 
 
 def _board_menu_keyboard() -> InlineKeyboardMarkup:
@@ -79,7 +97,8 @@ async def _send_menu(message: Message) -> None:
         context = _user_context(message.from_user)
         context["PLAN"] = (await get_effective_plan(session, message.from_user.id)).capitalize()
         text = await render_message(session, "main_menu", context)
-    await message.answer(text, parse_mode="HTML", reply_markup=_menu_keyboard())
+    staff_role = await _staff_role_for(message.from_user.id)
+    await message.answer(text, parse_mode="HTML", reply_markup=_menu_keyboard(staff_role))
 
 
 @router.message(Command("my_id"))
@@ -108,7 +127,8 @@ async def show_help(message: Message) -> None:
     async with factory() as session:
         await ensure_default_templates(session)
         text = await render_message(session, "help", _user_context(message.from_user))
-    await message.answer(text, parse_mode="HTML", reply_markup=_menu_keyboard())
+    staff_role = await _staff_role_for(message.from_user.id)
+    await message.answer(text, parse_mode="HTML", reply_markup=_menu_keyboard(staff_role))
 
 
 @router.callback_query(F.data == "suite:home")
@@ -120,7 +140,7 @@ async def show_suite_home(callback: CallbackQuery) -> None:
         await render_callback(
             callback,
             "Silakan pilih layanan yang ingin digunakan.",
-            reply_markup=_menu_keyboard(),
+            reply_markup=_menu_keyboard(await _staff_role_for(callback.from_user.id)),
             parse_mode=None,
         )
     await callback.answer()
@@ -171,10 +191,10 @@ async def show_account(callback: CallbackQuery) -> None:
         await callback.answer("Menu ini hanya dapat digunakan melalui chat pribadi bot.", show_alert=True)
         return
     factory = get_session_factory()
-    is_owner = callback.from_user.id in get_settings().owner_ids
     async with factory() as session:
+        rank = await get_user_rank(session, callback.from_user.id)
         effective_plan = await get_effective_plan(session, callback.from_user.id)
-    plan = "Owner (VIP)" if is_owner else effective_plan.capitalize()
+    plan = f"{rank_badge(rank)} ({effective_plan.capitalize()})"
     name = html.escape(" ".join(part for part in (
         callback.from_user.first_name or "",
         callback.from_user.last_name or "",

@@ -9,7 +9,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from app.config import get_settings
+from app.access_service import is_staff
 from app.database import get_session_factory
 from app.handlers.ui import render_callback
 from app.template_service import reset_template, save_template
@@ -23,8 +23,12 @@ class TemplateEdit(StatesGroup):
     waiting_for_confirmation = State()
 
 
-def _is_owner(user_id: int | None) -> bool:
-    return user_id is not None and user_id in get_settings().owner_ids
+async def _is_owner(user_id: int | None) -> bool:
+    if user_id is None:
+        return False
+    factory = get_session_factory()
+    async with factory() as session:
+        return await is_staff(session, user_id)
 
 
 def _catalog_keyboard() -> InlineKeyboardMarkup:
@@ -47,7 +51,7 @@ def _edit_keyboard(key: str) -> InlineKeyboardMarkup:
 
 @router.message(Command("owner_templates"))
 async def open_template_manager(message: Message, state: FSMContext) -> None:
-    if not _is_owner(message.from_user.id if message.from_user else None):
+    if not await _is_owner(message.from_user.id if message.from_user else None):
         return
     if message.chat.type != "private":
         await message.answer("Pengaturan Owner hanya dapat digunakan melalui chat pribadi.")
@@ -63,7 +67,7 @@ async def open_template_manager(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("tpl:"))
 async def handle_template_callback(callback: CallbackQuery, state: FSMContext) -> None:
-    if not _is_owner(callback.from_user.id):
+    if not await _is_owner(callback.from_user.id):
         await callback.answer("Khusus Owner.", show_alert=True)
         return
     if callback.message is None or callback.message.chat.type != "private":
@@ -147,7 +151,7 @@ async def handle_template_callback(callback: CallbackQuery, state: FSMContext) -
 
 @router.message(TemplateEdit.waiting_for_body)
 async def receive_template_body(message: Message, state: FSMContext) -> None:
-    if not _is_owner(message.from_user.id if message.from_user else None):
+    if not await _is_owner(message.from_user.id if message.from_user else None):
         await state.clear()
         return
     if message.chat.type != "private":

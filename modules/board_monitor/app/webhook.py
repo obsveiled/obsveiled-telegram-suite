@@ -27,11 +27,15 @@ from app.handlers.menu import router as menu_router
 from app.handlers.monitoring_accounts import router as monitoring_accounts_router
 from app.handlers.owner_dashboard import router as owner_dashboard_router
 from app.handlers.owner_plans import router as owner_plans_router
+from app.handlers.broadcast import router as broadcast_router
+from app.handlers.force_join import router as force_join_router
+from app.handlers.owner_ranks import router as owner_ranks_router
 from app.handlers.owner_templates import router as owner_templates_router
+from app.handlers.support import router as support_router
 from app.handlers.request_boards import router as request_boards_router
 from app.handlers.start import router as start_router
 from app.main import daily_digest_notifier, vip_expiry_notifier
-from app.middleware import UserActivityMiddleware
+from app.middleware import ForceJoinMiddleware, UserActivityMiddleware
 from app.plan_service import ensure_default_plans
 from app.template_service import ensure_default_templates
 
@@ -76,11 +80,18 @@ def build_dispatcher() -> Dispatcher:
     activity = UserActivityMiddleware()
     dp.message.outer_middleware(activity)
     dp.callback_query.outer_middleware(activity)
+    force_join = ForceJoinMiddleware()
+    dp.message.outer_middleware(force_join)
+    dp.callback_query.outer_middleware(force_join)
     for router in (
         start_router,
         owner_templates_router,
         owner_plans_router,
         owner_dashboard_router,
+        owner_ranks_router,
+        broadcast_router,
+        force_join_router,
+        support_router,
         destinations_router,
         monitoring_accounts_router,
         request_boards_router,
