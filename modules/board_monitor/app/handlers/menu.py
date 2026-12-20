@@ -14,6 +14,7 @@ from aiogram.types import (
 
 from app.config import get_settings
 from app.database import get_session_factory
+from app.handlers.ui import render_callback
 from app.plan_service import get_effective_plan, get_plan
 from app.template_service import ensure_default_templates, render_message
 
@@ -116,9 +117,11 @@ async def show_suite_home(callback: CallbackQuery) -> None:
         await callback.answer("Menu ini hanya dapat digunakan melalui chat pribadi bot.", show_alert=True)
         return
     if callback.message is not None:
-        await callback.message.answer(
+        await render_callback(
+            callback,
             "Silakan pilih layanan yang ingin digunakan.",
             reply_markup=_menu_keyboard(),
+            parse_mode=None,
         )
     await callback.answer()
 
@@ -129,7 +132,8 @@ async def show_public_scanner(callback: CallbackQuery) -> None:
         await callback.answer("Menu ini hanya dapat digunakan melalui chat pribadi bot.", show_alert=True)
         return
     if callback.message is not None:
-        await callback.message.answer(
+        await render_callback(
+            callback,
             "<b>🔗 Public Link Scanner</b>\n\n"
             "Pindai username profil dan public link dari channel publik yang kamu miliki/kelola.\n\n"
             "• /scan — pilih metode login\n"
@@ -150,7 +154,8 @@ async def show_board_monitor(callback: CallbackQuery) -> None:
         await callback.answer("Menu ini hanya dapat digunakan melalui chat pribadi bot.", show_alert=True)
         return
     if callback.message is not None:
-        await callback.message.answer(
+        await render_callback(
+            callback,
             "<b>📊 Board Monitor</b>\n\n"
             "Kelola MasterPoll Request Board, arsip request, Keyword Alert, "
             "akun pemantau, dan notifikasi.",
@@ -178,7 +183,8 @@ async def show_account(callback: CallbackQuery) -> None:
         f"@{callback.from_user.username}" if callback.from_user.username else "-"
     )
     if callback.message is not None:
-        await callback.message.answer(
+        await render_callback(
+            callback,
             "<b>👤 Akun Saya</b>\n\n"
             f"Nama: {name or '-'}\n"
             f"Telegram ID: <code>{callback.from_user.id}</code>\n"
@@ -227,7 +233,7 @@ async def show_membership(callback: CallbackQuery) -> None:
         "Public Link Scanner memakai kuota terpisah: maksimal 5 scan dalam 60 menit."
     )
     if callback.message is not None:
-        await callback.message.answer(text, parse_mode="HTML", reply_markup=_back_keyboard())
+        await render_callback(callback, text, parse_mode="HTML", reply_markup=_back_keyboard())
     await callback.answer()
 
 
@@ -272,7 +278,7 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     else:
         await callback.answer("Menu tidak tersedia.", show_alert=True)
         return
-    await callback.message.answer(
-        text, parse_mode="HTML", reply_markup=_board_menu_keyboard()
+    await render_callback(
+        callback, text, parse_mode="HTML", reply_markup=_board_menu_keyboard()
     )
     await callback.answer()
