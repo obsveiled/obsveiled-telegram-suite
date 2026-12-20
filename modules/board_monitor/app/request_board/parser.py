@@ -1,7 +1,8 @@
 """Parser and snapshot differ for MasterPoll request-board messages.
 
-MasterPoll uses the fixed 👤 marker between anonymous request entries. The parser
-stores only entry text; it never tries to infer who submitted a request.
+MasterPoll uses the fixed 👤 marker between anonymous request entries.
+Anything before the first 👤 marker (board title / intro text) is ignored.
+The parser stores only entry text; it never tries to infer who submitted a request.
 """
 from __future__ import annotations
 
@@ -18,11 +19,15 @@ def normalize_entry(value: str) -> str:
 
 
 def parse_masterpoll_entries(message_text: str | None) -> list[str]:
-    """Split a MasterPoll bubble into non-empty anonymous request entries."""
-    if not message_text:
+    """Split a MasterPoll bubble into non-empty anonymous request entries.
+
+    Header/title lines appearing before the first 👤 marker are skipped so they
+    are never archived or notified as a request.
+    """
+    if not message_text or ENTRY_SEPARATOR not in message_text:
         return []
     entries = []
-    for part in message_text.split(ENTRY_SEPARATOR):
+    for part in message_text.split(ENTRY_SEPARATOR)[1:]:
         cleaned = part.strip()
         if cleaned:
             entries.append(cleaned)
