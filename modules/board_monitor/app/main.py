@@ -18,13 +18,17 @@ from app.database import (
 from app.handlers.owner_plans import router as owner_plans_router
 from app.handlers.owner_dashboard import router as owner_dashboard_router
 from app.handlers.destinations import router as destinations_router
+from app.handlers.broadcast import router as broadcast_router
+from app.handlers.force_join import router as force_join_router
+from app.handlers.owner_ranks import router as owner_ranks_router
 from app.handlers.owner_templates import router as owner_templates_router
+from app.handlers.support import router as support_router
 from app.handlers.keyword_alert import router as keyword_alert_router
 from app.handlers.menu import router as menu_router
 from app.handlers.monitoring_accounts import router as monitoring_accounts_router
 from app.handlers.request_boards import router as request_boards_router
 from app.handlers.start import router as start_router
-from app.middleware import UserActivityMiddleware
+from app.middleware import ForceJoinMiddleware, UserActivityMiddleware
 from app.plan_service import ensure_default_plans, get_effective_plan, get_plan
 from app.template_service import ensure_default_templates, render_message
 
@@ -173,10 +177,17 @@ async def main(manage_database: bool = True) -> None:
     activity_middleware = UserActivityMiddleware()
     dispatcher.message.outer_middleware(activity_middleware)
     dispatcher.callback_query.outer_middleware(activity_middleware)
+    force_join_middleware = ForceJoinMiddleware()
+    dispatcher.message.outer_middleware(force_join_middleware)
+    dispatcher.callback_query.outer_middleware(force_join_middleware)
     dispatcher.include_router(start_router)
     dispatcher.include_router(owner_templates_router)
     dispatcher.include_router(owner_plans_router)
     dispatcher.include_router(owner_dashboard_router)
+    dispatcher.include_router(owner_ranks_router)
+    dispatcher.include_router(broadcast_router)
+    dispatcher.include_router(force_join_router)
+    dispatcher.include_router(support_router)
     dispatcher.include_router(destinations_router)
     dispatcher.include_router(monitoring_accounts_router)
     dispatcher.include_router(request_boards_router)

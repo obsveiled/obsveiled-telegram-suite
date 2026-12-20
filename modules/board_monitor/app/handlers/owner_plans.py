@@ -9,7 +9,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from app.config import get_settings
+from app.access_service import is_owner, is_staff
 from app.database import TelegramUser, get_session_factory
 from app.handlers.ui import render_callback
 from app.template_service import render_message
@@ -32,13 +32,22 @@ class PlanEdit(StatesGroup):
 
 
 def _is_owner(user_id: int | None) -> bool:
-    return user_id is not None and user_id in get_settings().owner_ids
+    return is_owner(user_id)
+
+
+async def _ensure_staff(user_id: int | None) -> bool:
+    if user_id is None:
+        return False
+    factory = get_session_factory()
+    async with factory() as session:
+        return await is_staff(session, user_id)
 
 
 def _plans_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="Basic", callback_data="plan:select:basic"),
-         InlineKeyboardButton(text="VIP", callback_data="plan:select:vip")]
+         InlineKeyboardButton(text="VIP", callback_data="plan:select:vip")],
+        [InlineKeyboardButton(text="↩ Panel Owner", callback_data="owner:panel")],
     ])
 
 
@@ -71,7 +80,7 @@ def _display_value(field: str, value) -> str:
 
 @router.message(Command("owner_plans"))
 async def open_plan_manager(message: Message, state: FSMContext) -> None:
-    if not _is_owner(message.from_user.id if message.from_user else None):
+    if not await _ensure_staff(message.from_user.id if message.from_user else None):
         return
     if message.chat.type != "private":
         await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
@@ -87,8 +96,8 @@ async def open_plan_manager(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("plan:"))
 async def handle_plan_callback(callback: CallbackQuery, state: FSMContext) -> None:
-    if not _is_owner(callback.from_user.id):
-        await callback.answer("Khusus Owner.", show_alert=True)
+    if not await _ensure_staff(callback.from_user.id):
+        await callback.answer("Khusus Owner/Admin.", show_alert=True)
         return
     if callback.message is None or callback.message.chat.type != "private":
         await callback.answer("Pengaturan Owner hanya dapat digunakan di chat pribadi.", show_alert=True)
@@ -154,7 +163,7 @@ async def handle_plan_callback(callback: CallbackQuery, state: FSMContext) -> No
 
 @router.message(PlanEdit.waiting_for_value)
 async def receive_plan_value(message: Message, state: FSMContext) -> None:
-    if not _is_owner(message.from_user.id if message.from_user else None):
+    if not await _ensure_staff(message.from_user.id if message.from_user else None):
         await state.clear()
         return
     if message.chat.type != "private":
@@ -283,7 +292,7 @@ async def owner_revoke_vip(message: Message) -> None:
 
 @router.message(Command("owner_vips"))
 async def owner_list_vips(message: Message) -> None:
-    if not _is_owner(message.from_user.id if message.from_user else None):
+    if not await _ensure_staff(message.from_user.id if message.from_user else None):
         return
     if message.chat.type != "private":
         await message.answer("Perintah Owner hanya dapat digunakan melalui chat pribadi.")
