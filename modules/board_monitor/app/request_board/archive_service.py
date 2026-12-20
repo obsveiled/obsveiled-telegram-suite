@@ -10,7 +10,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import RequestBoard, RequestEntry
-from app.request_board.parser import diff_masterpoll_snapshots, parse_masterpoll_entries
+from app.request_board.parser import (
+    diff_masterpoll_snapshots,
+    normalize_entry,
+    parse_masterpoll_entries,
+)
 
 
 @dataclass(frozen=True)
@@ -25,14 +29,32 @@ class SnapshotProcessResult:
 
 def _find_removed_entries(previous_entries: list[str], current_entries: list[str]) -> list[str]:
     """Return entries present in previous snapshot that are missing from current (multiset diff)."""
-    remaining = Counter(current_entries)
+    remaining = Counter(normalize_entry(item) for item in current_entries)
     removed: list[str] = []
     for item in previous_entries:
-        if remaining[item] > 0:
-            remaining[item] -= 1
+        key = normalize_entry(item)
+        if remaining[key] > 0:
+            remaining[key] -= 1
         else:
             removed.append(item)
     return removed
+
+
+def _find_added_entries(previous_entries: list[str], current_entries: list[str]) -> list[str]:
+    """Return only entries not already present in the previous snapshot (order preserved).
+
+    Uses normalized text multiset counting so appending at the bottom, inserting at the
+    top, or removing/editing an older item never re-lists already-known requests.
+    """
+    remaining = Counter(normalize_entry(item) for item in previous_entries)
+    added: list[str] = []
+    for item in current_entries:
+        key = normalize_entry(item)
+        if remaining[key] > 0:
+            remaining[key] -= 1
+        else:
+            added.append(item)
+    return added
 
 
 async def process_board_snapshot(
@@ -44,9 +66,8 @@ async def process_board_snapshot(
 ) -> SnapshotProcessResult:
     """Diff and archive a newly observed message snapshot.
 
-    Callers should serialize processing per board. The current snapshot is persisted
-    in the same transaction as its new archive rows, making repeat delivery of an
-    unchanged Telegram update idempotent in normal single-worker operation.
+    Entries already present in the previous snapshot are never re-archived or
+    re-notified even if MasterPoll appends at the bottom or shifts order.
     Entries removed from the board are soft-deleted (marked is_deleted=True)
     rather than removed from the archive table.
     """
@@ -81,9 +102,14 @@ async def process_board_snapshot(
         )
 
     diff = diff_masterpoll_snapshots(previous_entries, current_entries)
+    # Only archive genuinely new entries; never re-list entries already seen in previous snapshot.
+    if diff.continuous:
+        added_entries = list(diff.new_entries)
+    else:
+        added_entries = _find_added_entries(previous_entries, current_entries)
     deleted_texts = _find_removed_entries(previous_entries, current_entries)
     timestamp = observed_at or datetime.now(timezone.utc)
-    for entry_text in diff.new_entries:
+    for entry_text in added_entries:
         session.add(RequestEntry(
             board_id=board.id,
             entry_text=entry_text,
@@ -113,10 +139,10 @@ async def process_board_snapshot(
     await session.commit()
 
     return SnapshotProcessResult(
-        archived_count=len(diff.new_entries),
+        archived_count=len(added_entries),
         total_visible_entries=len(current_entries),
         continuity_confirmed=diff.continuous,
         gap_detected=not diff.continuous,
-        new_entries=diff.new_entries,
+        new_entries=tuple(added_entries),
         deleted_entries=tuple(deleted_texts),
     )

@@ -9,7 +9,7 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 
 from app.database import MonitoringIdentity, RequestBoard, RequestEntry, get_session_factory
 from app.handlers.ui import render_callback
@@ -34,6 +34,10 @@ def _format_board_link(chat_id: int, message_id: int, chat_username: str | None 
 class AddBoard(StatesGroup):
     waiting_for_link = State()
     waiting_for_identity = State()
+
+
+class DeleteRequestState(StatesGroup):
+    waiting_for_number = State()
 
 
 @router.message(Command("add_board"))
@@ -403,6 +407,10 @@ async def _build_archive_view(
     if nav_row:
         kb_rows.append(nav_row)
     kb_rows.append([
+        InlineKeyboardButton(text="🗑 Hapus #", callback_data=f"board_del_req:{board_id}:{page}"),
+        InlineKeyboardButton(text="🧹 Hapus Semua", callback_data=f"board_clear_ask:{board_id}"),
+    ])
+    kb_rows.append([
         InlineKeyboardButton(text="🔄 Refresh", callback_data=f"board_arch:{board_id}:{page}"),
         InlineKeyboardButton(text="🔙 Daftar Board", callback_data="board_list"),
     ])
@@ -523,3 +531,193 @@ async def remove_board(message: Message) -> None:
         board.is_active = False
         await session.commit()
     await message.answer("⏸ Board dinonaktifkan. Arsip lama tetap tersimpan.")
+
+
+@router.callback_query(F.data.startswith("board_del_req:"))
+async def cb_board_delete_request_start(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    parts = (callback.data or "").split(":")
+    if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    board_id, page = int(parts[1]), int(parts[2])
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, board_id)
+        if board is None or board.owner_id != callback.from_user.id:
+            await callback.answer("Board tidak ditemukan.", show_alert=True)
+            return
+        total = await session.scalar(select(func.count()).select_from(RequestEntry).where(
+            RequestEntry.board_id == board_id
+        ))
+    if not total:
+        await callback.answer("Belum ada request di arsip ini.", show_alert=True)
+        return
+    await state.set_state(DeleteRequestState.waiting_for_number)
+    await state.update_data(del_board_id=board_id, del_page=page)
+    await render_callback(
+        callback,
+        f"<b>🗑 Hapus Request</b>\n\n"
+        f"Kirim nomor urut request yang ingin dihapus (<code>1</code> sampai <code>{total}</code>).\n"
+        f"Kirim /cancel untuk batal.",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="↩ Batal", callback_data=f"board_arch:{board_id}:{page}")
+        ]]),
+    )
+    await callback.answer()
+
+
+@router.message(DeleteRequestState.waiting_for_number)
+async def receive_delete_request_number(message: Message, state: FSMContext) -> None:
+    if message.from_user is None or message.chat.type != "private":
+        await state.clear()
+        return
+    data = await state.get_data()
+    board_id = data.get("del_board_id")
+    page = data.get("del_page", 1)
+    if not isinstance(board_id, int):
+        await state.clear()
+        return
+    raw = (message.text or "").strip().lstrip("#")
+    if raw.lower() == "/cancel":
+        await state.clear()
+        text, markup = await _build_archive_view(message.from_user.id, board_id, page)
+        await message.answer(text, parse_mode="HTML", reply_markup=markup, disable_web_page_preview=True)
+        return
+    if not raw.isdigit() or int(raw) < 1:
+        await message.answer(
+            "Kirim angka nomor request yang valid (contoh: <code>1</code>), atau /cancel untuk batal.",
+            parse_mode="HTML",
+        )
+        return
+    num = int(raw)
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, board_id)
+        if board is None or board.owner_id != message.from_user.id:
+            await state.clear()
+            await message.answer("Board tidak ditemukan.")
+            return
+        entry = await session.scalar(
+            select(RequestEntry).where(RequestEntry.board_id == board_id)
+            .order_by(RequestEntry.captured_at.desc(), RequestEntry.id.desc())
+            .offset(num - 1).limit(1)
+        )
+        if entry is None:
+            await message.answer(
+                f"Request nomor <b>#{num}</b> tidak ditemukan. Coba nomor lain atau /cancel.",
+                parse_mode="HTML",
+            )
+            return
+        await session.delete(entry)
+        await session.commit()
+    await state.clear()
+    text, markup = await _build_archive_view(message.from_user.id, board_id, page)
+    await message.answer(
+        f"✅ Request <b>#{num}</b> berhasil dihapus.\n\n{text}",
+        parse_mode="HTML",
+        reply_markup=markup,
+        disable_web_page_preview=True,
+    )
+
+
+@router.callback_query(F.data.startswith("board_clear_ask:"))
+async def cb_board_clear_ask(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    raw_id = (callback.data or "").split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    board_id = int(raw_id)
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, board_id)
+        if board is None or board.owner_id != callback.from_user.id:
+            await callback.answer("Board tidak ditemukan.", show_alert=True)
+            return
+        total = await session.scalar(select(func.count()).select_from(RequestEntry).where(
+            RequestEntry.board_id == board_id
+        ))
+    if not total:
+        await callback.answer("Arsip sudah kosong.", show_alert=True)
+        return
+    await render_callback(
+        callback,
+        f"<b>🧹 Hapus Semua Request</b>\n\n"
+        f"Kamu yakin ingin menghapus <b>{total}</b> request dari arsip board "
+        f"<b>{html.escape(board.source_name or 'Request Board')}</b>?\n"
+        "<i>Board tetap aktif dipantau dan request lama yang masih di board tidak akan di-list ulang.</i>",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Ya, Hapus Semua", callback_data=f"board_clear_ok:{board_id}"),
+                InlineKeyboardButton(text="❌ Batal", callback_data=f"board_arch:{board_id}:1"),
+            ]
+        ]),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("board_clear_ok:"))
+async def cb_board_clear_confirm(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    raw_id = (callback.data or "").split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    board_id = int(raw_id)
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, board_id)
+        if board is None or board.owner_id != callback.from_user.id:
+            await callback.answer("Board tidak ditemukan.", show_alert=True)
+            return
+        result = await session.execute(delete(RequestEntry).where(RequestEntry.board_id == board_id))
+        await session.commit()
+        deleted = result.rowcount or 0
+    await callback.answer(f"{deleted} request dihapus.")
+    text, markup = await _build_archive_view(callback.from_user.id, board_id, 1)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+
+
+@router.message(Command("delete_request"))
+async def cmd_delete_request(message: Message) -> None:
+    if message.from_user is None or message.chat.type != "private":
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or not parts[1].isdigit() or not parts[2].lstrip("#").isdigit():
+        await message.answer(
+            "Format: <code>/delete_request ID_BOARD NOMOR</code>\n"
+            "Atau buka /my_boards → Arsip → klik tombol <b>🗑 Hapus #</b>.",
+            parse_mode="HTML",
+        )
+        return
+    board_id = int(parts[1])
+    num = int(parts[2].lstrip("#"))
+    if num < 1:
+        await message.answer("Nomor request harus minimal 1.")
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, board_id)
+        if board is None or board.owner_id != message.from_user.id:
+            await message.answer("Board tidak ditemukan.")
+            return
+        entry = await session.scalar(
+            select(RequestEntry).where(RequestEntry.board_id == board_id)
+            .order_by(RequestEntry.captured_at.desc(), RequestEntry.id.desc())
+            .offset(num - 1).limit(1)
+        )
+        if entry is None:
+            await message.answer(f"Request nomor <b>#{num}</b> tidak ditemukan.", parse_mode="HTML")
+            return
+        await session.delete(entry)
+        await session.commit()
+    await message.answer(f"✅ Request <b>#{num}</b> berhasil dihapus.", parse_mode="HTML")
