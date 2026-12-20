@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from app.config import get_settings
 from app.database import TelegramUser, get_session_factory
+from app.handlers.ui import render_callback
 from app.template_service import render_message
 from app.plan_service import (
     EDITABLE_FEATURES,
@@ -145,7 +146,7 @@ async def handle_plan_callback(callback: CallbackQuery, state: FSMContext) -> No
                 prompt = "Kirim angka limit baru (0 berarti dinonaktifkan/tidak mendapat kuota)."
             else:
                 prompt = "Kirim <code>on</code> untuk aktif atau <code>off</code> untuk nonaktif."
-            await callback.message.answer(prompt, parse_mode="HTML")
+            await render_callback(callback, prompt, parse_mode="HTML")
         await callback.answer()
         return
     await callback.answer()
