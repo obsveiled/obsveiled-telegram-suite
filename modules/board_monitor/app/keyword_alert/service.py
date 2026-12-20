@@ -1,6 +1,7 @@
-"""Keyword Alert source/rule management and realtime message matching."""
+"""Keyword Alert (Menfess Monitor) source/rule management and realtime matching."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -16,6 +17,8 @@ from app.database import (
 )
 from app.plan_service import get_effective_plan, get_plan
 
+VALID_MATCH_MODES = {"substring", "whole_word"}
+
 
 @dataclass(frozen=True)
 class KeywordMatch:
@@ -25,6 +28,21 @@ class KeywordMatch:
     source_id: int
     source_title: str
     source_username: str | None
+
+
+def text_matches_keyword(
+    message_text: str,
+    normalized_keyword: str,
+    match_mode: str = "substring",
+) -> bool:
+    """Match a keyword case-insensitively using substring or whole-word mode."""
+    if not message_text or not normalized_keyword:
+        return False
+    folded_text = message_text.casefold()
+    if match_mode == "whole_word":
+        pattern = r"(?<!\w)" + re.escape(normalized_keyword) + r"(?!\w)"
+        return re.search(pattern, folded_text) is not None
+    return normalized_keyword in folded_text
 
 
 async def add_keyword_source(
@@ -60,25 +78,43 @@ async def add_keyword_source(
 
 
 async def add_keyword_rule(
-    session: AsyncSession, owner_id: int, keyword: str
+    session: AsyncSession,
+    owner_id: int,
+    keyword: str,
+    *,
+    match_mode: str = "substring",
+    is_banned: bool = False,
 ) -> KeywordRule:
     cleaned = " ".join(keyword.split())
     if not cleaned or len(cleaned) > 256:
         raise ValueError("Keyword harus berisi 1–256 karakter.")
+    if match_mode not in VALID_MATCH_MODES:
+        raise ValueError("Mode pencocokan harus 'substring' atau 'whole_word'.")
     normalized = cleaned.casefold()
     existing = await session.scalar(select(KeywordRule).where(
         KeywordRule.owner_id == owner_id,
         KeywordRule.normalized_keyword == normalized,
     ))
     if existing:
+        changed = False
         if not existing.is_active:
             existing.is_active = True
+            changed = True
+        if existing.match_mode != match_mode:
+            existing.match_mode = match_mode
+            changed = True
+        if existing.is_banned != is_banned:
+            existing.is_banned = is_banned
+            changed = True
+        if changed:
             await session.commit()
         return existing
     rule = KeywordRule(
         owner_id=owner_id,
         keyword=cleaned,
         normalized_keyword=normalized,
+        match_mode=match_mode,
+        is_banned=is_banned,
     )
     session.add(rule)
     await session.commit()
@@ -105,7 +141,11 @@ async def find_keyword_matches(
     message_text: str | None,
     monitoring_identity: str | None = None,
 ) -> list[KeywordMatch]:
-    """Return active user rules matching a new source message (case-insensitive substring)."""
+    """Return active user rules matching a new source message.
+
+    Respects case-insensitive substring/whole_word match modes and suppresses
+    all alerts for an owner if any of their active banned keywords match.
+    """
     if not message_text:
         return []
     query = (
@@ -116,6 +156,7 @@ async def find_keyword_matches(
             KeywordSource.chat_id == chat_id,
             KeywordSource.is_active.is_(True),
             KeywordRule.is_active.is_(True),
+            KeywordRule.is_banned.is_(False),
         )
     )
     if monitoring_identity is not None:
@@ -124,11 +165,32 @@ async def find_keyword_matches(
     if not rows:
         return []
 
-    # Apply current plan limits at delivery time as well as at setup time. This
-    # keeps existing sources/rules from bypassing a downgrade or Owner limit edit.
+    owner_ids = {rule.owner_id for rule, _source in rows}
+
+    # Check active banned rules per owner; if any banned word matches, suppress all
+    # positive matches for that owner on this message.
+    suppressed_owners: set[int] = set()
+    banned_rules = list((await session.scalars(
+        select(KeywordRule).where(
+            KeywordRule.owner_id.in_(owner_ids),
+            KeywordRule.is_active.is_(True),
+            KeywordRule.is_banned.is_(True),
+        )
+    )).all())
+    for banned in banned_rules:
+        if banned.owner_id in suppressed_owners:
+            continue
+        if text_matches_keyword(message_text, banned.normalized_keyword, banned.match_mode):
+            suppressed_owners.add(banned.owner_id)
+
+    # Apply current plan limits at delivery time as well as at setup time.
     allowed_sources: dict[int, set[int]] = {}
     allowed_rules: dict[int, set[int]] = {}
-    for owner_id in {rule.owner_id for rule, _source in rows}:
+    for owner_id in owner_ids:
+        if owner_id in suppressed_owners:
+            allowed_sources[owner_id] = set()
+            allowed_rules[owner_id] = set()
+            continue
         plan_name = await get_effective_plan(session, owner_id)
         plan = await get_plan(session, plan_name)
         if not plan.keyword_alert or plan.max_keyword_sources <= 0 or plan.max_keywords <= 0:
@@ -146,21 +208,25 @@ async def find_keyword_matches(
         )).all())
         rule_ids = list((await session.scalars(
             select(KeywordRule.id)
-            .where(KeywordRule.owner_id == owner_id)
+            .where(
+                KeywordRule.owner_id == owner_id,
+                KeywordRule.is_banned.is_(False),
+            )
             .order_by(KeywordRule.id)
             .limit(plan.max_keywords)
         )).all())
         allowed_sources[owner_id] = set(source_ids)
         allowed_rules[owner_id] = set(rule_ids)
 
-    folded_text = message_text.casefold()
     matches = []
     for rule, source in rows:
+        if rule.owner_id in suppressed_owners:
+            continue
         if source.id not in allowed_sources.get(rule.owner_id, set()):
             continue
         if rule.id not in allowed_rules.get(rule.owner_id, set()):
             continue
-        if rule.normalized_keyword in folded_text:
+        if text_matches_keyword(message_text, rule.normalized_keyword, rule.match_mode):
             matches.append(KeywordMatch(
                 owner_id=rule.owner_id,
                 rule_id=rule.id,
@@ -199,6 +265,21 @@ async def claim_alert_delivery(
     except IntegrityError:
         await session.rollback()
         return False
+
+
+async def has_delivered_message_for_owner(
+    session: AsyncSession,
+    owner_id: int,
+    chat_id: int,
+    message_id: int,
+) -> bool:
+    """Check whether any alert for this (owner, chat, message) was already delivered."""
+    existing = await session.scalar(select(KeywordAlertDelivery.id).where(
+        KeywordAlertDelivery.owner_id == owner_id,
+        KeywordAlertDelivery.chat_id == chat_id,
+        KeywordAlertDelivery.message_id == message_id,
+    ).limit(1))
+    return existing is not None
 
 
 async def release_alert_delivery(

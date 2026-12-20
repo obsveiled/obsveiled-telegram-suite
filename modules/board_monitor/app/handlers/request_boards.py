@@ -1,6 +1,5 @@
 """User-facing Request Board registration and archive access."""
 from __future__ import annotations
-from app.plan_service import get_effective_plan, get_plan
 
 import re
 import html
@@ -20,6 +19,16 @@ from app.template_service import ensure_default_templates, render_message
 router = Router(name="request_boards")
 PUBLIC_LINK = re.compile(r"(?:https?://)?t\.me/([A-Za-z0-9_]+)/([0-9]+)")
 PRIVATE_LINK = re.compile(r"(?:https?://)?t\.me/c/([0-9]+)/([0-9]+)")
+
+
+def _format_board_link(chat_id: int, message_id: int, chat_username: str | None = None) -> str:
+    """Build a user-friendly Telegram deep link instead of showing raw chat/board IDs."""
+    if chat_username:
+        clean = chat_username.lstrip("@")
+        return f"https://t.me/{clean}/{message_id}"
+    raw = str(chat_id)
+    internal = raw[4:] if raw.startswith("-100") else str(abs(chat_id))
+    return f"https://t.me/c/{internal}/{message_id}"
 
 
 class AddBoard(StatesGroup):
@@ -63,6 +72,7 @@ async def receive_board_link(message: Message, state: FSMContext) -> None:
         chat_id = int(f"-100{internal_chat_id}")
         message_id = int(raw_message_id)
         source_name = f"Private source {internal_chat_id}"
+        chat_username = None
     elif public:
         username, raw_message_id = public.groups()
         message_id = int(raw_message_id)
@@ -75,6 +85,7 @@ async def receive_board_link(message: Message, state: FSMContext) -> None:
             return
         chat_id = chat.id
         source_name = chat.title or f"@{username}"
+        chat_username = username
     else:
         await message.answer("Format link belum dikenali. Kirim link pesan Telegram yang valid.")
         return
@@ -129,6 +140,7 @@ async def receive_board_link(message: Message, state: FSMContext) -> None:
         board_chat_id=chat_id,
         board_message_id=message_id,
         board_source_name=source_name,
+        board_chat_username=chat_username,
     )
     await state.set_state(AddBoard.waiting_for_identity)
     rows = []
@@ -166,6 +178,7 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
     chat_id = data.get("board_chat_id")
     message_id = data.get("board_message_id")
     source_name = data.get("board_source_name")
+    chat_username = data.get("board_chat_username")
     if not isinstance(chat_id, int) or not isinstance(message_id, int) or not isinstance(source_name, str):
         await state.clear()
         await callback.answer("Sesi penambahan berakhir. Ulangi /add_board.", show_alert=True)
@@ -217,6 +230,7 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
             # are not incorrectly reported as newly received requests.
             existing.is_active = True
             existing.source_name = source_name
+            existing.chat_username = chat_username
             existing.monitoring_identity = identity.label
             existing.last_snapshot_json = "[]"
             existing.last_snapshot_at = None
@@ -229,6 +243,7 @@ async def choose_board_identity(callback: CallbackQuery, state: FSMContext) -> N
                 chat_id=chat_id,
                 message_id=message_id,
                 source_name=source_name,
+                chat_username=chat_username,
                 monitoring_identity=identity.label,
             )
             session.add(board)
@@ -268,11 +283,16 @@ async def list_my_boards(message: Message) -> None:
     if message.chat.type != "private":
         await message.answer("Pengelolaan Request Board hanya dapat dilakukan melalui chat pribadi bot.")
         return
+    text, markup = await _build_boards_view(message.from_user.id)
+    await message.answer(text, parse_mode="HTML", reply_markup=markup, disable_web_page_preview=True)
+
+
+async def _build_boards_view(owner_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
     factory = get_session_factory()
     async with factory() as session:
-        plan_name, plan = await _get_user_plan(session, message.from_user.id)
+        plan_name, plan = await _get_user_plan(session, owner_id)
         boards = list((await session.scalars(
-            select(RequestBoard).where(RequestBoard.owner_id == message.from_user.id)
+            select(RequestBoard).where(RequestBoard.owner_id == owner_id)
             .order_by(RequestBoard.id.desc())
         )).all())
         allowed_ids = set()
@@ -280,16 +300,21 @@ async def list_my_boards(message: Message) -> None:
             allowed_ids = set((await session.scalars(
                 select(RequestBoard.id)
                 .where(
-                    RequestBoard.owner_id == message.from_user.id,
+                    RequestBoard.owner_id == owner_id,
                     RequestBoard.is_active.is_(True),
                 )
                 .order_by(RequestBoard.id)
                 .limit(plan.max_boards)
             )).all())
         rows = []
+        kb_rows = []
         for board in boards:
             count = await session.scalar(select(func.count()).select_from(RequestEntry).where(
                 RequestEntry.board_id == board.id
+            ))
+            deleted_count = await session.scalar(select(func.count()).select_from(RequestEntry).where(
+                RequestEntry.board_id == board.id,
+                RequestEntry.is_deleted.is_(True),
             ))
             if not board.is_active:
                 status = "⏸ Nonaktif"
@@ -299,18 +324,160 @@ async def list_my_boards(message: Message) -> None:
                 status = f"⏸ Di luar kuota {plan.max_boards} board"
             else:
                 status = "🟢 Aktif dipantau"
+            link = _format_board_link(board.chat_id, board.message_id, board.chat_username)
+            del_info = f" ({deleted_count} terhapus)" if deleted_count else ""
             rows.append(
-                f"• <b>{html.escape(board.source_name or 'Request Board')}</b> — ID <code>{board.id}</code>\n"
-                f"  {status} · {count} request diarsipkan · "
+                f"• <b>{html.escape(board.source_name or 'Request Board')}</b> — <a href=\"{link}\">Buka Board</a>\n"
+                f"  {status} · {count} request{del_info} · "
                 f"Akun: {'System' if board.monitoring_identity == 'system' else 'Pribadi'}"
             )
+            action_row = [
+                InlineKeyboardButton(
+                    text=f"📚 Arsip ({count})",
+                    callback_data=f"board_arch:{board.id}:1",
+                ),
+                InlineKeyboardButton(
+                    text="🔄 Cek Ulang",
+                    callback_data=f"board_recheck:{board.id}",
+                ),
+            ]
+            if board.is_active:
+                action_row.append(InlineKeyboardButton(
+                    text="⏸ Nonaktifkan",
+                    callback_data=f"board_off:{board.id}",
+                ))
+            kb_rows.append(action_row)
     if not rows:
-        await message.answer("Kamu belum memiliki Request Board. Gunakan /add_board untuk menambahkan.")
+        return "Kamu belum memiliki Request Board. Gunakan /add_board untuk menambahkan.", None
+    text = f"<b>Request Board kamu ({plan_name.upper()})</b>\n\n" + "\n\n".join(rows)
+    return text, InlineKeyboardMarkup(inline_keyboard=kb_rows)
+
+
+async def _build_archive_view(
+    owner_id: int, board_id: int, page: int, page_size: int = 10
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    page = max(1, page)
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, board_id)
+        if board is None or board.owner_id != owner_id:
+            return "Board tidak ditemukan.", None
+        total = await session.scalar(select(func.count()).select_from(RequestEntry).where(
+            RequestEntry.board_id == board_id
+        ))
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        if page > total_pages:
+            page = total_pages
+        entries = list((await session.scalars(
+            select(RequestEntry).where(RequestEntry.board_id == board_id)
+            .order_by(RequestEntry.captured_at.desc(), RequestEntry.id.desc())
+            .offset((page - 1) * page_size).limit(page_size)
+        )).all())
+        link = _format_board_link(board.chat_id, board.message_id, board.chat_username)
+    if not entries:
+        return (
+            f"<b>📚 Arsip {html.escape(board.source_name or 'Request Board')}</b>\n"
+            f"<a href=\"{link}\">Buka Board</a>\n\nBelum ada request yang tersimpan.",
+            InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="🔙 Daftar Board", callback_data="board_list")
+            ]]),
+        )
+    lines = [
+        f"<b>📚 Arsip {html.escape(board.source_name or 'Request Board')}</b> "
+        f"— halaman {page}/{total_pages}\n"
+        f"<a href=\"{link}\">Buka Board</a> · Total arsip: {total}\n"
+    ]
+    for index, entry in enumerate(entries, start=(page - 1) * page_size + 1):
+        warning = " ⚠️" if not entry.continuity_confirmed else ""
+        deleted_badge = " · 🗑 <b>Terhapus</b>" if getattr(entry, "is_deleted", False) else ""
+        lines.append(
+            f"<b>#{index}{warning}</b> · {entry.captured_at.strftime('%d-%m-%Y %H:%M')}{deleted_badge}\n"
+            f"<blockquote>{html.escape(entry.entry_text[:1200])}</blockquote>"
+        )
+    nav_row = []
+    if page > 1:
+        nav_row.append(InlineKeyboardButton(text="⬅️ Sebelumnya", callback_data=f"board_arch:{board_id}:{page - 1}"))
+    if page < total_pages:
+        nav_row.append(InlineKeyboardButton(text="Selanjutnya ➡️", callback_data=f"board_arch:{board_id}:{page + 1}"))
+    kb_rows = []
+    if nav_row:
+        kb_rows.append(nav_row)
+    kb_rows.append([
+        InlineKeyboardButton(text="🔄 Refresh", callback_data=f"board_arch:{board_id}:{page}"),
+        InlineKeyboardButton(text="🔙 Daftar Board", callback_data="board_list"),
+    ])
+    return "\n\n".join(lines), InlineKeyboardMarkup(inline_keyboard=kb_rows)
+
+
+@router.callback_query(F.data == "board_list")
+async def cb_board_list(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
         return
-    await message.answer(
-        f"<b>Request Board kamu ({plan_name.upper()})</b>\n\n" + "\n\n".join(rows),
-        parse_mode="HTML",
-    )
+    text, markup = await _build_boards_view(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("board_arch:"))
+async def cb_board_archive(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    parts = (callback.data or "").split(":")
+    if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+        await callback.answer("Navigasi tidak valid.", show_alert=True)
+        return
+    text, markup = await _build_archive_view(callback.from_user.id, int(parts[1]), int(parts[2]))
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("board_recheck:"))
+async def cb_board_recheck(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    raw_id = (callback.data or "").split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, int(raw_id))
+        if board is None or board.owner_id != callback.from_user.id:
+            await callback.answer("Board tidak ditemukan.", show_alert=True)
+            return
+        if not board.is_active:
+            await callback.answer("Board sedang nonaktif.", show_alert=True)
+            return
+        board.last_snapshot_at = None
+        await session.commit()
+    await callback.answer("Cek ulang dijadwalkan! Worker akan membaca ulang board dalam beberapa detik.", show_alert=True)
+    text, markup = await _build_boards_view(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+
+
+@router.callback_query(F.data.startswith("board_off:"))
+async def cb_board_off(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Gunakan di chat pribadi bot.", show_alert=True)
+        return
+    raw_id = (callback.data or "").split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Pilihan tidak valid.", show_alert=True)
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        board = await session.get(RequestBoard, int(raw_id))
+        if board is None or board.owner_id != callback.from_user.id:
+            await callback.answer("Board tidak ditemukan.", show_alert=True)
+            return
+        board.is_active = False
+        await session.commit()
+    await callback.answer("Board dinonaktifkan. Arsip lama tetap tersimpan.")
+    text, markup = await _build_boards_view(callback.from_user.id)
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
 
 
 @router.message(Command("board_archive"))
@@ -325,44 +492,15 @@ async def show_board_archive(message: Message) -> None:
         len(parts) == 3 and not parts[2].isdigit()
     ):
         await message.answer(
-            "Format: <code>/board_archive ID_BOARD [HALAMAN]</code>",
+            "Format: <code>/board_archive ID_BOARD [HALAMAN]</code>\n"
+            "Atau buka /my_boards lalu klik tombol Arsip.",
             parse_mode="HTML",
         )
         return
     board_id = int(parts[1])
     page = max(1, int(parts[2])) if len(parts) == 3 else 1
-    page_size = 10
-    factory = get_session_factory()
-    async with factory() as session:
-        board = await session.get(RequestBoard, board_id)
-        if board is None or board.owner_id != message.from_user.id:
-            await message.answer("Board tidak ditemukan.")
-            return
-        total = await session.scalar(select(func.count()).select_from(RequestEntry).where(
-            RequestEntry.board_id == board_id
-        ))
-        entries = list((await session.scalars(
-            select(RequestEntry).where(RequestEntry.board_id == board_id)
-            .order_by(RequestEntry.captured_at.desc(), RequestEntry.id.desc())
-            .offset((page - 1) * page_size).limit(page_size)
-        )).all())
-    if not entries:
-        await message.answer("Belum ada request yang tersimpan pada halaman ini.")
-        return
-    lines = [
-        f"<b>📚 Arsip {html.escape(board.source_name or 'Request Board')}</b> "
-        f"— halaman {page}\n"
-        f"Total arsip: {total}\n"
-    ]
-    for index, entry in enumerate(entries, start=(page - 1) * page_size + 1):
-        warning = " ⚠️" if not entry.continuity_confirmed else ""
-        lines.append(
-            f"<b>#{index}{warning}</b> · {entry.captured_at.strftime('%d-%m-%Y %H:%M')}\n"
-            f"<blockquote>{html.escape(entry.entry_text[:1200])}</blockquote>"
-        )
-    total_pages = max(1, (total + page_size - 1) // page_size)
-    lines.append(f"Halaman {page}/{total_pages}. Halaman berikutnya: /board_archive {board_id} {page + 1}")
-    await message.answer("\n\n".join(lines), parse_mode="HTML")
+    text, markup = await _build_archive_view(message.from_user.id, board_id, page)
+    await message.answer(text, parse_mode="HTML", reply_markup=markup, disable_web_page_preview=True)
 
 
 @router.message(Command("remove_board"))

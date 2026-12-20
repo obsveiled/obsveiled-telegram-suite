@@ -53,9 +53,9 @@ async def start_add_source(message: Message, state: FSMContext) -> None:
     await state.clear()
     await state.set_state(AddKeywordSource.waiting_for_link)
     await message.answer(
-        "📡 <b>Tambah base channel Keyword Alert</b>\n"
-        "Kirim link channel/grup Telegram. Untuk sumber privat, kirim link salah satu pesannya.\n\n"
-        "Pilih akun monitoring yang sudah bergabung dan dapat membaca sumber tersebut.",
+        "📡 <b>Tambah grup/channel Menfess Monitor</b>\n"
+        "Kirim link atau username grup/channel Telegram <b>publik</b> (contoh: <code>https://t.me/nama_grup</code>).\n"
+        "<i>Catatan: Menfess Monitor hanya mendukung grup/channel publik.</i>",
         parse_mode="HTML",
     )
 
@@ -74,10 +74,13 @@ async def receive_source_link(message: Message, state: FSMContext) -> None:
     private = PRIVATE_LINK.search(value)
     public = PUBLIC_LINK.search(value)
     if private:
-        internal_chat_id = private.group(1)
-        chat_id = int(f"-100{internal_chat_id}")
-        title = f"Private source {internal_chat_id}"
-        username = None
+        await message.answer(
+            "⚠️ <b>Hanya mendukung grup/channel publik.</b>\n"
+            "Menfess Monitor tidak memantau grup atau channel privat. "
+            "Kirim link publik seperti <code>https://t.me/nama_grup</code>.",
+            parse_mode="HTML",
+        )
+        return
     elif public:
         username = public.group(1)
         try:
@@ -227,6 +230,16 @@ async def choose_keyword_identity(callback: CallbackQuery, state: FSMContext) ->
     await callback.answer("Base channel ditambahkan.")
 
 
+def _parse_keyword_input(raw_text: str) -> tuple[str, str]:
+    """Parse optional whole:/exact: prefix to select whole_word vs substring mode."""
+    cleaned = raw_text.strip()
+    lowered = cleaned.casefold()
+    for prefix in ("whole:", "exact:", "utuh:"):
+        if lowered.startswith(prefix):
+            return cleaned[len(prefix):].strip(), "whole_word"
+    return cleaned, "substring"
+
+
 @router.message(Command("keyword_add"))
 async def add_keyword(message: Message) -> None:
     user = message.from_user
@@ -237,9 +250,15 @@ async def add_keyword(message: Message) -> None:
         return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2:
-        await message.answer("Format: <code>/keyword_add kata kunci</code>", parse_mode="HTML")
+        await message.answer(
+            "Format:\n"
+            "• <code>/keyword_add kata kunci</code> (sebagian kata)\n"
+            "• <code>/keyword_add utuh:kata kunci</code> (kata utuh)\n"
+            "• <code>/banned_add kata terlarang</code> (abaikan chat jika mengandung kata ini)",
+            parse_mode="HTML",
+        )
         return
-    keyword = parts[1].strip()
+    keyword, match_mode = _parse_keyword_input(parts[1])
     factory = get_session_factory()
     async with factory() as session:
         plan_name, plan = await _get_user_plan(session, user.id)
@@ -247,7 +266,8 @@ async def add_keyword(message: Message) -> None:
             await message.answer(f"Keyword Alert belum diaktifkan untuk paket {plan_name.upper()}.")
             return
         current_count = await session.scalar(select(func.count()).select_from(KeywordRule).where(
-            KeywordRule.owner_id == user.id
+            KeywordRule.owner_id == user.id,
+            KeywordRule.is_banned.is_(False),
         ))
         existing = await session.scalar(select(KeywordRule).where(
             KeywordRule.owner_id == user.id,
@@ -263,15 +283,87 @@ async def add_keyword(message: Message) -> None:
             await message.answer(limit_text, parse_mode="HTML")
             return
         try:
-            rule = await add_keyword_rule(session, user.id, keyword)
+            rule = await add_keyword_rule(
+                session, user.id, keyword, match_mode=match_mode, is_banned=False
+            )
         except ValueError as exc:
             await message.answer(f"⚠️ {exc}")
             return
+    mode_label = "Kata utuh" if rule.match_mode == "whole_word" else "Sebagian kata"
     await message.answer(
-        f"✅ Keyword <b>{html.escape(rule.keyword)}</b> berhasil disimpan. ID: <code>{rule.id}</code>\n"
+        f"✅ Keyword <b>{html.escape(rule.keyword)}</b> berhasil disimpan ({mode_label}). ID: <code>{rule.id}</code>\n"
         "Hubungkan ke satu atau beberapa base channel dengan /keyword_link.",
         parse_mode="HTML",
     )
+
+
+@router.message(Command("banned_add"))
+async def add_banned_keyword(message: Message) -> None:
+    user = message.from_user
+    if user is None:
+        return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan Menfess Monitor hanya dapat dikelola melalui chat pribadi bot.")
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer(
+            "Format: <code>/banned_add kata terlarang</code> (atau <code>/banned_add utuh:kata</code>)",
+            parse_mode="HTML",
+        )
+        return
+    keyword, match_mode = _parse_keyword_input(parts[1])
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            rule = await add_keyword_rule(
+                session, user.id, keyword, match_mode=match_mode, is_banned=True
+            )
+        except ValueError as exc:
+            await message.answer(f"⚠️ {exc}")
+            return
+    mode_label = "Kata utuh" if rule.match_mode == "whole_word" else "Sebagian kata"
+    await message.answer(
+        f"🚫 Banned keyword <b>{html.escape(rule.keyword)}</b> disimpan ({mode_label}). ID: <code>{rule.id}</code>\n"
+        "Pesan yang mengandung kata ini tidak akan dikirim sebagai notifikasi meskipun cocok dengan keyword lain.",
+        parse_mode="HTML",
+    )
+
+
+@router.message(Command("my_banned"))
+async def list_banned_keywords(message: Message) -> None:
+    if message.from_user is None:
+        return
+    if message.chat.type != "private":
+        await message.answer("Pengaturan Menfess Monitor hanya dapat dikelola melalui chat pribadi bot.")
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        rules = list((await session.scalars(
+            select(KeywordRule).where(
+                KeywordRule.owner_id == message.from_user.id,
+                KeywordRule.is_banned.is_(True),
+            ).order_by(KeywordRule.id)
+        )).all())
+    if not rules:
+        await message.answer("Belum ada banned keyword. Tambahkan dengan /banned_add.")
+        return
+    lines = []
+    for rule in rules:
+        mode_label = "Utuh" if rule.match_mode == "whole_word" else "Sebagian"
+        status = "🟢 Aktif" if rule.is_active else "⏸ Nonaktif"
+        lines.append(
+            f"• <code>{rule.id}</code> — <b>{html.escape(rule.keyword)}</b> · {mode_label} · {status}"
+        )
+    await message.answer(
+        "<b>🚫 Banned Keyword kamu</b>\n" + "\n".join(lines),
+        parse_mode="HTML",
+    )
+
+
+@router.message(Command("banned_remove"))
+async def remove_banned_keyword(message: Message) -> None:
+    await remove_keyword(message)
 
 
 @router.message(Command("keyword_link"))
@@ -311,7 +403,10 @@ async def list_keywords(message: Message) -> None:
     async with factory() as session:
         plan_name, plan = await _get_user_plan(session, message.from_user.id)
         rules = list((await session.scalars(
-            select(KeywordRule).where(KeywordRule.owner_id == message.from_user.id)
+            select(KeywordRule).where(
+                KeywordRule.owner_id == message.from_user.id,
+                KeywordRule.is_banned.is_(False),
+            )
             .order_by(KeywordRule.id)
         )).all())
         allowed_rule_ids = set()
@@ -331,7 +426,7 @@ async def list_keywords(message: Message) -> None:
             else:
                 status = "🟢 Aktif"
             lines.append(
-                f"• <code>{rule.id}</code> — <b>{html.escape(rule.keyword)}</b> · {status} · {source_count} sumber"
+                f"• <code>{rule.id}</code> — <b>{html.escape(rule.keyword)}</b> · {'Utuh' if rule.match_mode == 'whole_word' else 'Sebagian'} · {status} · {source_count} sumber"
             )
     if not lines:
         await message.answer("Belum ada keyword. Tambahkan dengan /keyword_add.")

@@ -121,6 +121,7 @@ class RequestBoard(Base):
     chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
     message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     source_name: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    chat_username: Mapped[str | None] = mapped_column(String(128), nullable=True)
     monitoring_identity: Mapped[str] = mapped_column(String(128), default="system", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_snapshot_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
@@ -144,6 +145,8 @@ class RequestEntry(Base):
     )
     source_message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     continuity_confirmed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class KeywordSource(Base):
@@ -178,6 +181,8 @@ class KeywordRule(Base):
     owner_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
     keyword: Mapped[str] = mapped_column(String(256), nullable=False)
     normalized_keyword: Mapped[str] = mapped_column(String(256), nullable=False)
+    match_mode: Mapped[str] = mapped_column(String(16), default="substring", nullable=False)
+    is_banned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
@@ -333,11 +338,41 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
     return _session_factory
 
 
+def _apply_sqlite_column_migrations(sync_connection) -> None:
+    """Idempotently add newly introduced columns to existing SQLite tables."""
+    if sync_connection.dialect.name != "sqlite":
+        return
+    migrations = {
+        "request_boards": [
+            ("chat_username", "VARCHAR(128)"),
+        ],
+        "request_entries": [
+            ("is_deleted", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("deleted_at", "DATETIME"),
+        ],
+        "keyword_rules": [
+            ("match_mode", "VARCHAR(16) NOT NULL DEFAULT 'substring'"),
+            ("is_banned", "BOOLEAN NOT NULL DEFAULT 0"),
+        ],
+    }
+    for table, columns in migrations.items():
+        existing = {
+            row[1]
+            for row in sync_connection.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+        }
+        for col_name, col_def in columns:
+            if col_name not in existing:
+                sync_connection.exec_driver_sql(
+                    f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}"
+                )
+
+
 async def init_database() -> None:
-    """Create missing tables; production schema changes will use migrations."""
+    """Create missing tables and apply safe additive SQLite migrations."""
     engine = get_engine()
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+        await connection.run_sync(_apply_sqlite_column_migrations)
 
 
 async def close_database() -> None:

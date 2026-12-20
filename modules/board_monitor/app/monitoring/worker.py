@@ -18,6 +18,7 @@ from telethon.sessions import StringSession
 
 from app.config import get_settings
 from app.database import (
+    KeywordSource,
     MonitoringIdentity,
     NotificationDestination,
     RequestBoard,
@@ -30,6 +31,7 @@ from app.database import (
 from app.keyword_alert.service import (
     claim_alert_delivery,
     find_keyword_matches,
+    has_delivered_message_for_owner,
     release_alert_delivery,
 )
 from app.request_board.archive_service import process_board_snapshot
@@ -236,12 +238,19 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                     event.message.id,
                     event.message.edit_date or datetime.now(timezone.utc),
                 )
-                if result.archived_count == 0:
+                if result.archived_count == 0 and not result.deleted_entries:
                     continue
                 await ensure_default_templates(session)
+                board_url = await _message_url(event)
+                board_markup = (
+                    InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="🔗 Buka Board", url=board_url)
+                    ]])
+                    if board_url else None
+                )
+                event_time = event.message.edit_date or datetime.now(timezone.utc)
                 for entry in result.new_entries:
                     plan_name = await get_effective_plan(session, board.owner_id)
-                    event_time = event.message.edit_date or datetime.now(timezone.utc)
                     context = await _user_template_context(
                         session, board.owner_id, event_time, plan_name
                     )
@@ -253,7 +262,18 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                     })
                     text = await render_message(session, "board_new_request", context)
                     await _deliver_user_notification(
-                        bot, session, board.owner_id, text, "request_board"
+                        bot, session, board.owner_id, text, "request_board", board_markup
+                    )
+                for deleted_entry in result.deleted_entries:
+                    del_text = (
+                        f"🗑 <b>Request dihapus dari board</b>\n"
+                        f"Board: <b>{html.escape(board.source_name or 'Request Board')}</b>\n"
+                        f"Waktu: {_format_time(event_time, get_settings().timezone)}\n\n"
+                        f"<blockquote>{html.escape(deleted_entry[:2400])}</blockquote>\n\n"
+                        "<i>Request tetap disimpan di arsip dengan label Terhapus.</i>"
+                    )
+                    await _deliver_user_notification(
+                        bot, session, board.owner_id, del_text, "request_board", board_markup
                     )
 
 
@@ -320,8 +340,41 @@ async def _handle_new_message(bot: Bot, identity_label: str, event) -> None:
     message_text = event.message.message or ""
     if not message_text:
         return
+    try:
+        chat = await event.get_chat()
+        live_username = getattr(chat, "username", None)
+    except Exception:
+        live_username = None
     factory = get_session_factory()
     async with factory() as session:
+        # Public-only enforcement: if a previously public source lost its username,
+        # pause it and notify its owner.
+        active_sources = list((await session.scalars(
+            select(KeywordSource).where(
+                KeywordSource.chat_id == event.chat_id,
+                KeywordSource.monitoring_identity == identity_label,
+                KeywordSource.is_active.is_(True),
+            )
+        )).all())
+        if active_sources and not live_username:
+            for src in active_sources:
+                if src.chat_username:
+                    src.is_active = False
+                    await session.commit()
+                    await _deliver_user_notification(
+                        bot,
+                        session,
+                        src.owner_id,
+                        (
+                            f"⚠️ <b>Menfess Monitor dijeda</b>\n"
+                            f"Sumber <b>{html.escape(src.chat_title)}</b> berubah menjadi privat "
+                            f"(username publik tidak lagi tersedia).\n"
+                            f"Menfess Monitor hanya mendukung grup/channel publik."
+                        ),
+                        "keyword_alert",
+                    )
+            return
+
         matches = await find_keyword_matches(
             session, event.chat_id, message_text, monitoring_identity=identity_label
         )
@@ -336,40 +389,52 @@ async def _handle_new_message(bot: Bot, identity_label: str, event) -> None:
             if url else None
         )
         message_time = _format_time(event.message.date, get_settings().timezone)
+
+        # Strictly 1 chat = 1 notification per owner even if multiple keywords match.
+        by_owner: dict[int, list] = {}
         for match in matches:
-            plan_name = await get_effective_plan(session, match.owner_id)
+            by_owner.setdefault(match.owner_id, []).append(match)
+
+        for owner_id, owner_matches in by_owner.items():
+            if await has_delivered_message_for_owner(
+                session, owner_id, event.chat_id, event.message.id
+            ):
+                continue
+            primary = owner_matches[0]
+            plan_name = await get_effective_plan(session, owner_id)
             claimed = await claim_alert_delivery(
-                session, match, event.chat_id, event.message.id
+                session, primary, event.chat_id, event.message.id
             )
             if not claimed:
                 continue
+            combined_keywords = ", ".join(dict.fromkeys(m.keyword for m in owner_matches))
             try:
                 context = await _user_template_context(
-                    session, match.owner_id, event.message.date, plan_name
+                    session, owner_id, event.message.date, plan_name
                 )
                 context.update({
-                    "GROUPNAME": match.source_title,
-                    "KEYWORD": match.keyword,
-                    "SOURCE_NAME": match.source_title,
+                    "GROUPNAME": primary.source_title,
+                    "KEYWORD": combined_keywords,
+                    "SOURCE_NAME": primary.source_title,
                     "MESSAGE_TIME": message_time,
                     "MESSAGE_TEXT": message_text[:2400],
                 })
                 text = await render_message(session, "keyword_alert", context)
                 delivered = await _deliver_user_notification(
-                    bot, session, match.owner_id, text, "keyword_alert", keyboard
+                    bot, session, owner_id, text, "keyword_alert", keyboard
                 )
                 if not delivered:
                     await release_alert_delivery(
-                        session, match, event.chat_id, event.message.id
+                        session, primary, event.chat_id, event.message.id
                     )
             except Exception as exc:
                 await release_alert_delivery(
-                    session, match, event.chat_id, event.message.id
+                    session, primary, event.chat_id, event.message.id
                 )
                 logger.error(
                     "Keyword alert delivery failed (owner_id=%s, rule_id=%s): %s",
-                    match.owner_id,
-                    match.rule_id,
+                    owner_id,
+                    primary.rule_id,
                     type(exc).__name__,
                 )
 
