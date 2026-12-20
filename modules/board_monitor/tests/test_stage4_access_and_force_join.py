@@ -92,7 +92,7 @@ class Stage4ServicesTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await is_staff(session, 3001))
             self.assertFalse(await is_staff(session, 4001))
 
-            self.assertEqual(await get_effective_plan(session, 7992889146), "vip")
+            self.assertEqual(await get_effective_plan(session, 7992889146), "owner")
             self.assertEqual(await get_effective_plan(session, 2001), "vip")
             self.assertEqual(await get_effective_plan(session, 3001), "vip")
             self.assertEqual(await get_effective_plan(session, 4001), "basic")

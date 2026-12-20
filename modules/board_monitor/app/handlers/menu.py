@@ -22,11 +22,13 @@ router = Router(name="suite_menu")
 
 
 def _menu_keyboard(staff_role: str | None = None) -> InlineKeyboardMarkup:
-    """Top-level menu shown by /start and /menu."""
+    """Top-level menu: Board Monitor, Scan WTB, Worker, Account, Support, Owner/Admin Panel."""
     rows = [
-        [InlineKeyboardButton(text="🔗 Public Link Scanner", callback_data="suite:public_scanner")],
-        [InlineKeyboardButton(text="📊 Board Monitor", callback_data="suite:board_monitor")],
-        [InlineKeyboardButton(text="🗂 Group & Channel Manager", callback_data="suite:group_manager")],
+        [
+            InlineKeyboardButton(text="📌 Board Monitor", callback_data="menu:boards"),
+            InlineKeyboardButton(text="🔎 Scan WTB", callback_data="menu:keywords"),
+        ],
+        [InlineKeyboardButton(text="🔌 Akun Pemantau (Worker)", callback_data="worker:panel")],
         [
             InlineKeyboardButton(text="👤 Akun Saya", callback_data="suite:account"),
             InlineKeyboardButton(text="👑 Membership", callback_data="suite:membership"),
@@ -55,8 +57,7 @@ async def _staff_role_for(user_id: int | None) -> str | None:
 def _board_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📌 Request Board", callback_data="menu:boards")],
-        [InlineKeyboardButton(text="🔔 Keyword Alert", callback_data="menu:keywords")],
-        [InlineKeyboardButton(text="🔌 Akun Pemantau (Worker)", callback_data="worker:panel")],
+        [InlineKeyboardButton(text="🔔 Scan WTB", callback_data="menu:keywords")],
         [InlineKeyboardButton(text="ℹ Bantuan Board Monitor", callback_data="menu:help")],
         [InlineKeyboardButton(text="↩ Menu Utama", callback_data="suite:home")],
     ])
@@ -178,10 +179,10 @@ async def show_board_monitor(callback: CallbackQuery) -> None:
         await render_callback(
             callback,
             "<b>📊 Board Monitor</b>\n\n"
-            "Kelola MasterPoll Request Board, arsip request, Keyword Alert, "
+            "Kelola MasterPoll Request Board, arsip request, Scan WTB, "
             "akun pemantau, dan notifikasi.",
             parse_mode="HTML",
-            reply_markup=_board_menu_keyboard(),
+            reply_markup=markup,
         )
     await callback.answer()
 
@@ -237,7 +238,7 @@ async def show_membership(callback: CallbackQuery) -> None:
     def plan_details(plan) -> str:
         return "\n".join([
             f"• Request Board: {'aktif' if plan.request_board else 'nonaktif'}",
-            f"• Keyword Alert: {'aktif' if plan.keyword_alert else 'nonaktif'} "
+            f"• Scan WTB: {'aktif' if plan.keyword_alert else 'nonaktif'} "
             f"({plan.max_keyword_sources} sumber, {plan.max_keywords} keyword)",
             f"• Notifikasi DM: {'aktif' if plan.allow_dm else 'nonaktif'}",
             f"• Grup: {'diizinkan' if plan.allow_groups else 'tidak diizinkan'}",
@@ -251,7 +252,7 @@ async def show_membership(callback: CallbackQuery) -> None:
         f"{basic_intro}\n{plan_details(basic)}\n\n"
         f"{vip_intro}\n{plan_details(vip)}\n\n"
         "Benefit dan batas paket Board Monitor dapat diatur oleh Owner.\n"
-        "Public Link Scanner memakai kuota terpisah: maksimal 5 scan dalam 60 menit."
+        ""
     )
     if callback.message is not None:
         await render_callback(callback, text, parse_mode="HTML", reply_markup=_back_keyboard())
@@ -269,18 +270,18 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     action = (callback.data or "").split(":", 1)[1]
     if action == "boards":
         text = (
-            "<b>📌 Request Board</b>\n\n"
-            "Pilih aksi di bawah untuk mengelola MasterPoll Request Board:"
+            "<b>📌 Board Monitor</b>\n\n"
+            "Kelola MasterPoll Request Board & arsip rekapan:"
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="➕ Tambah Board", callback_data="board_add:start")],
             [InlineKeyboardButton(text="📋 Daftar & Arsip Board", callback_data="board_list")],
             [InlineKeyboardButton(text="🔌 Akun Pemantau (Worker)", callback_data="worker:panel")],
-            [InlineKeyboardButton(text="↩ Board Monitor", callback_data="suite:board_monitor")],
+            [InlineKeyboardButton(text="↩ Menu Utama", callback_data="suite:home")],
         ])
     elif action == "keywords":
         text = (
-            "<b>🔔 Keyword Alert (Menfess Monitor)</b>\n\n"
+            "<b>🔎 Scan WTB</b>\n\n"
             "Pilih aksi di bawah — tidak perlu hafal command panjang:"
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
@@ -297,7 +298,7 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
                 InlineKeyboardButton(text="📋 Daftar Banned", callback_data="kw_ui:list_banned"),
             ],
             [InlineKeyboardButton(text="🔌 Akun Pemantau (Worker)", callback_data="worker:panel")],
-            [InlineKeyboardButton(text="↩ Board Monitor", callback_data="suite:board_monitor")],
+            [InlineKeyboardButton(text="↩ Menu Utama", callback_data="suite:home")],
         ])
     elif action == "help":
         factory = get_session_factory()
@@ -306,9 +307,11 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
             text = await render_message(
                 session, "help", _user_context(callback.from_user)
             )
-        markup = _board_menu_keyboard()
+        markup = _back_keyboard()
     else:
         await callback.answer("Menu tidak tersedia.", show_alert=True)
         return
-    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await render_callback(
+        callback, text, parse_mode="HTML", reply_markup=markup
+    )
     await callback.answer()

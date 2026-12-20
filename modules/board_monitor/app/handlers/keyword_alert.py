@@ -1,4 +1,4 @@
-"""User-facing Keyword Alert keyword and source management."""
+"""User-facing Scan WTB keyword and source management."""
 from __future__ import annotations
 
 import re
@@ -48,14 +48,14 @@ async def start_add_source(message: Message, state: FSMContext) -> None:
     if message.from_user is None:
         return
     if message.chat.type != "private":
-        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        await message.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.")
         return
     await state.clear()
     await state.set_state(AddKeywordSource.waiting_for_link)
     await message.answer(
-        "📡 <b>Tambah grup/channel Menfess Monitor</b>\n"
+        "📡 <b>Tambah grup/channel Scan WTB</b>\n"
         "Kirim link atau username grup/channel Telegram <b>publik</b> (contoh: <code>https://t.me/nama_grup</code>).\n"
-        "<i>Catatan: Menfess Monitor hanya mendukung grup/channel publik.</i>",
+        "<i>Catatan: Scan WTB hanya mendukung grup/channel publik.</i>",
         parse_mode="HTML",
     )
 
@@ -65,7 +65,7 @@ async def receive_source_link(message: Message, state: FSMContext) -> None:
     user = message.from_user
     if message.chat.type != "private":
         await state.clear()
-        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        await message.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.")
         return
     if user is None or not message.text:
         await message.answer("Kirim link sumber sebagai teks.")
@@ -76,7 +76,7 @@ async def receive_source_link(message: Message, state: FSMContext) -> None:
     if private:
         await message.answer(
             "⚠️ <b>Hanya mendukung grup/channel publik.</b>\n"
-            "Menfess Monitor tidak memantau grup atau channel privat. "
+            "Scan WTB tidak memantau grup atau channel privat. "
             "Kirim link publik seperti <code>https://t.me/nama_grup</code>.",
             parse_mode="HTML",
         )
@@ -99,7 +99,7 @@ async def receive_source_link(message: Message, state: FSMContext) -> None:
         plan_name, plan = await _get_user_plan(session, user.id)
         if not plan.keyword_alert:
             await state.clear()
-            await message.answer(f"Keyword Alert belum diaktifkan untuk paket {plan_name.upper()}.")
+            await message.answer(f"Scan WTB belum diaktifkan untuk paket {plan_name.upper()}.")
             return
         current_count = await session.scalar(select(func.count()).select_from(KeywordSource).where(
             KeywordSource.owner_id == user.id,
@@ -156,7 +156,7 @@ async def receive_source_link(message: Message, state: FSMContext) -> None:
 async def choose_keyword_identity(callback: CallbackQuery, state: FSMContext) -> None:
     user = callback.from_user
     if callback.message is None or callback.message.chat.type != "private":
-        await callback.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.", show_alert=True)
+        await callback.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.", show_alert=True)
         await state.clear()
         return
     action = (callback.data or "").split(":", 1)[1]
@@ -190,7 +190,7 @@ async def choose_keyword_identity(callback: CallbackQuery, state: FSMContext) ->
         plan_name, plan = await _get_user_plan(session, user.id)
         if not plan.keyword_alert:
             await state.clear()
-            await callback.answer("Keyword Alert tidak aktif untuk paketmu.", show_alert=True)
+            await callback.answer("Scan WTB tidak aktif untuk paketmu.", show_alert=True)
             return
         current_count = await session.scalar(select(func.count()).select_from(KeywordSource).where(
             KeywordSource.owner_id == user.id,
@@ -246,7 +246,7 @@ async def add_keyword(message: Message) -> None:
     if user is None:
         return
     if message.chat.type != "private":
-        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        await message.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.")
         return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2:
@@ -263,7 +263,7 @@ async def add_keyword(message: Message) -> None:
     async with factory() as session:
         plan_name, plan = await _get_user_plan(session, user.id)
         if not plan.keyword_alert:
-            await message.answer(f"Keyword Alert belum diaktifkan untuk paket {plan_name.upper()}.")
+            await message.answer(f"Scan WTB belum diaktifkan untuk paket {plan_name.upper()}.")
             return
         current_count = await session.scalar(select(func.count()).select_from(KeywordRule).where(
             KeywordRule.owner_id == user.id,
@@ -303,7 +303,7 @@ async def add_banned_keyword(message: Message) -> None:
     if user is None:
         return
     if message.chat.type != "private":
-        await message.answer("Pengaturan Menfess Monitor hanya dapat dikelola melalui chat pribadi bot.")
+        await message.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.")
         return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2:
@@ -335,7 +335,7 @@ async def list_banned_keywords(message: Message) -> None:
     if message.from_user is None:
         return
     if message.chat.type != "private":
-        await message.answer("Pengaturan Menfess Monitor hanya dapat dikelola melalui chat pribadi bot.")
+        await message.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.")
         return
     factory = get_session_factory()
     async with factory() as session:
@@ -373,7 +373,7 @@ async def link_keyword(message: Message) -> None:
     if user is None:
         return
     if message.chat.type != "private":
-        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        await message.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.")
         return
     if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
         await message.answer(
@@ -397,7 +397,7 @@ async def list_keywords(message: Message) -> None:
     if message.from_user is None:
         return
     if message.chat.type != "private":
-        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        await message.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.")
         return
     factory = get_session_factory()
     async with factory() as session:
@@ -439,7 +439,7 @@ async def list_sources(message: Message) -> None:
     if message.from_user is None:
         return
     if message.chat.type != "private":
-        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        await message.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.")
         return
     factory = get_session_factory()
     async with factory() as session:
@@ -482,7 +482,7 @@ async def toggle_keyword(message: Message) -> None:
     if message.from_user is None:
         return
     if message.chat.type != "private":
-        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        await message.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.")
         return
     parts = (message.text or "").split()
     if len(parts) != 3 or not parts[1].isdigit() or parts[2].lower() not in {"on", "off"}:
@@ -505,7 +505,7 @@ async def toggle_keyword_source(message: Message) -> None:
     if message.from_user is None:
         return
     if message.chat.type != "private":
-        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        await message.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.")
         return
     parts = (message.text or "").split()
     if len(parts) != 3 or not parts[1].isdigit() or parts[2].lower() not in {"on", "off"}:
@@ -524,7 +524,7 @@ async def toggle_keyword_source(message: Message) -> None:
         if should_activate and not source.is_active:
             plan_name, plan = await _get_user_plan(session, message.from_user.id)
             if not plan.keyword_alert:
-                await message.answer(f"Keyword Alert belum diaktifkan untuk paket {plan_name.upper()}.")
+                await message.answer(f"Scan WTB belum diaktifkan untuk paket {plan_name.upper()}.")
                 return
             current_count = await session.scalar(select(func.count()).select_from(KeywordSource).where(
                 KeywordSource.owner_id == message.from_user.id,
@@ -550,7 +550,7 @@ async def remove_keyword(message: Message) -> None:
     if message.from_user is None:
         return
     if message.chat.type != "private":
-        await message.answer("Pengaturan Keyword Alert hanya dapat dikelola melalui chat pribadi bot.")
+        await message.answer("Pengaturan Scan WTB hanya dapat dikelola melalui chat pribadi bot.")
         return
     parts = (message.text or "").split()
     if len(parts) != 2 or not parts[1].isdigit():
@@ -569,7 +569,7 @@ class KeywordQuickInput(StatesGroup):
 
 def _kw_back_markup() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="↩ Menu Keyword Alert", callback_data="menu:keywords")
+        InlineKeyboardButton(text="↩ Menu Scan WTB", callback_data="menu:keywords")
     ]])
 
 
@@ -582,11 +582,11 @@ async def cb_kw_add_source(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(AddKeywordSource.waiting_for_source)
     await render_callback(
         callback,
-        "📡 <b>Tambah Sumber (Base Channel / Grup Publik)</b>\n\n"
+        "📡 <b>Tambah Sumber Scan WTB (Channel / Grup Publik)</b>\n\n"
         "Kirim username atau link publik:\n"
         "• <code>@nama_channel</code>\n"
         "• <code>https://t.me/nama_channel</code>\n\n"
-        "<i>Hanya grup/channel publik yang didukung.</i>",
+        "<i>Hanya grup/channel publik yang didukung. Worker akan otomatis bergabung.</i>",
         parse_mode="HTML",
         reply_markup=_kw_back_markup(),
     )
@@ -601,10 +601,10 @@ async def cb_kw_add_keyword(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(KeywordQuickInput.waiting_for_keyword)
     await render_callback(
         callback,
-        "🔑 <b>Tambah Keyword</b>\n\n"
+        "🔑 <b>Tambah Keyword Scan WTB</b>\n\n"
         "Kirim kata kunci yang ingin dipantau:\n"
         "• <code>wtb</code> — cocok sebagian kata (case-insensitive)\n"
-        "• <code>utuh:art</code> — cocok kata utuh saja\n\n"
+        "• <code>utuh:hayy</code> — cocok kata utuh saja\n\n"
         "Kirim /cancel untuk batal.",
         parse_mode="HTML",
         reply_markup=_kw_back_markup(),
@@ -620,7 +620,7 @@ async def cb_kw_add_banned(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(KeywordQuickInput.waiting_for_banned)
     await render_callback(
         callback,
-        "🚫 <b>Tambah Banned Keyword</b>\n\n"
+        "🚫 <b>Tambah Banned Keyword Scan WTB</b>\n\n"
         "Kirim kata terlarang (jika pesan mengandung kata ini, notif diabaikan):\n"
         "• <code>sold</code> atau <code>utuh:closed</code>\n\n"
         "Kirim /cancel untuk batal.",
@@ -640,9 +640,6 @@ async def receive_quick_keyword(message: Message, state: FSMContext) -> None:
         await state.clear()
         await message.answer("Dibatalkan.", reply_markup=_kw_back_markup())
         return
-    if not raw:
-        await message.answer("Kirim kata kunci berupa teks.", reply_markup=_kw_back_markup())
-        return
     await state.clear()
     await _save_keyword_term(message, raw, is_banned=False)
 
@@ -657,20 +654,16 @@ async def receive_quick_banned(message: Message, state: FSMContext) -> None:
         await state.clear()
         await message.answer("Dibatalkan.", reply_markup=_kw_back_markup())
         return
-    if not raw:
-        await message.answer("Kirim kata terlarang berupa teks.", reply_markup=_kw_back_markup())
-        return
     await state.clear()
     await _save_keyword_term(message, raw, is_banned=True)
 
 
 async def _save_keyword_term(message: Message, raw_term: str, is_banned: bool) -> None:
-    from app.keyword_alert.service import normalize_keyword, parse_keyword_input
-
     user = message.from_user
-    match_mode, cleaned = parse_keyword_input(raw_term)
-    normalized = normalize_keyword(cleaned)
-    if not normalized:
+    if user is None:
+        return
+    cleaned, match_mode = _parse_keyword_input(raw_term)
+    if not cleaned:
         await message.answer("Kata kunci tidak boleh kosong.", reply_markup=_kw_back_markup())
         return
     factory = get_session_factory()
@@ -678,7 +671,7 @@ async def _save_keyword_term(message: Message, raw_term: str, is_banned: bool) -
         plan_name, plan = await _get_user_plan(session, user.id)
         if not plan.keyword_alert:
             await message.answer(
-                f"Keyword Alert belum diaktifkan untuk paket {plan_name.upper()}.",
+                f"Scan WTB belum diaktifkan untuk paket {plan_name.upper()}.",
                 reply_markup=_kw_back_markup(),
             )
             return
@@ -694,32 +687,35 @@ async def _save_keyword_term(message: Message, raw_term: str, is_banned: bool) -
                     reply_markup=_kw_back_markup(),
                 )
                 return
-        existing = await session.scalar(select(KeywordRule).where(
-            KeywordRule.owner_id == user.id,
-            KeywordRule.normalized_keyword == normalized,
-        ))
-        if existing is not None:
-            existing.keyword = cleaned
-            existing.match_mode = match_mode
-            existing.is_banned = is_banned
-            existing.is_active = True
-            rule = existing
-        else:
-            rule = KeywordRule(
-                owner_id=user.id,
-                keyword=cleaned,
-                normalized_keyword=normalized,
-                match_mode=match_mode,
-                is_banned=is_banned,
-                is_active=True,
+        try:
+            rule = await add_keyword_rule(
+                session, user.id, cleaned, match_mode=match_mode, is_banned=is_banned
             )
-            session.add(rule)
-        await session.commit()
-        await session.refresh(rule)
+        except ValueError as exc:
+            await message.answer(f"⚠️ {exc}", reply_markup=_kw_back_markup())
+            return
+
+        linked_count = 0
+        if not is_banned:
+            sources = list((await session.scalars(
+                select(KeywordSource).where(
+                    KeywordSource.owner_id == user.id,
+                    KeywordSource.is_active.is_(True),
+                )
+            )).all())
+            for src in sources:
+                await attach_keyword_to_source(session, user.id, rule.id, src.id)
+                linked_count += 1
+
     label = "🚫 Banned keyword" if is_banned else "🔑 Keyword"
     mode_label = "kata utuh" if match_mode == "whole_word" else "sebagian kata"
+    link_note = (
+        f"\n🔗 Otomatis dihubungkan ke <b>{linked_count}</b> sumber aktif."
+        if (not is_banned and linked_count > 0)
+        else ("\n<i>Tambahkan sumber lewat tombol ➕ Tambah Sumber agar notif aktif.</i>" if not is_banned else "")
+    )
     await message.answer(
-        f"✅ {label} <b>{html.escape(rule.keyword)}</b> (<code>#{rule.id}</code>, {mode_label}) tersimpan.",
+        f"✅ {label} <b>{html.escape(rule.keyword)}</b> (<code>#{rule.id}</code>, {mode_label}) tersimpan.{link_note}",
         parse_mode="HTML",
         reply_markup=_kw_back_markup(),
     )
@@ -737,9 +733,9 @@ async def cb_kw_list_sources(callback: CallbackQuery) -> None:
             .order_by(KeywordSource.id)
         )).all())
     if not rows:
-        text = "Belum ada sumber Keyword Alert."
+        text = "Belum ada sumber Scan WTB."
     else:
-        lines = ["<b>📋 Sumber Keyword Alert Kamu</b>\n"]
+        lines = ["<b>📋 Sumber Scan WTB Kamu</b>\n"]
         for r in rows:
             st = "🟢 Aktif" if r.is_active else "⏸ Nonaktif"
             lines.append(f"• #{r.id} <b>{html.escape(r.chat_title)}</b> — {st}")
@@ -762,9 +758,9 @@ async def cb_kw_list_keywords(callback: CallbackQuery) -> None:
             ).order_by(KeywordRule.id)
         )).all())
     if not rows:
-        text = "Belum ada keyword yang tersimpan."
+        text = "Belum ada keyword Scan WTB yang tersimpan."
     else:
-        lines = ["<b>🔑 Keyword Kamu</b>\n"]
+        lines = ["<b>🔑 Keyword Scan WTB Kamu</b>\n"]
         for r in rows:
             st = "🟢 Aktif" if r.is_active else "⏸ Nonaktif"
             mode = "utuh" if r.match_mode == "whole_word" else "sebagian"
@@ -788,9 +784,9 @@ async def cb_kw_list_banned(callback: CallbackQuery) -> None:
             ).order_by(KeywordRule.id)
         )).all())
     if not rows:
-        text = "Belum ada banned keyword."
+        text = "Belum ada banned keyword Scan WTB."
     else:
-        lines = ["<b>🚫 Banned Keyword Kamu</b>\n"]
+        lines = ["<b>🚫 Banned Keyword Scan WTB</b>\n"]
         for r in rows:
             lines.append(f"• #{r.id} <b>{html.escape(r.keyword)}</b>")
         text = "\n".join(lines)

@@ -30,10 +30,6 @@ _qr_tasks: dict[int, asyncio.Task] = {}
 _login_prompt_msgs: dict[int, list[tuple[int, int]]] = {}
 
 
-def _track_prompt_msg(user_id: int, chat_id: int, message_id: int) -> None:
-    _login_prompt_msgs.setdefault(user_id, []).append((chat_id, message_id))
-
-
 async def _clear_prompt_msgs(bot, user_id: int) -> None:
     items = _login_prompt_msgs.pop(user_id, [])
     if bot is None:
@@ -178,7 +174,7 @@ async def choose_login_method(callback: CallbackQuery, state: FSMContext) -> Non
                 await callback.message.delete()
             except Exception:
                 pass
-            _tracked_qr = await callback.message.answer_photo(
+            await callback.message.answer_photo(
                 BufferedInputFile(buffer.getvalue(), filename="telegram_login_qr.png"),
                 caption="📷 Pindai QR ini dari Telegram: Settings → Devices → Link Desktop Device. QR berlaku singkat.",
             )
@@ -408,7 +404,6 @@ async def receive_2fa_password(message: Message, state: FSMContext) -> None:
 async def cancel_connection(message: Message, state: FSMContext) -> None:
     if message.from_user:
         await _cancel_login(message.from_user.id, state)
-    await _clear_prompt_msgs(message.bot, message.from_user.id)
     await message.answer("Koneksi Telegram dibatalkan.")
 
 
@@ -421,7 +416,6 @@ async def _build_worker_panel(owner_id: int) -> tuple[str, InlineKeyboardMarkup]
                 MonitoringIdentity.identity_type == "user",
             ).order_by(MonitoringIdentity.id)
         )).all())
-
     kb_rows: list[list[InlineKeyboardButton]] = []
     if not records:
         text = (
@@ -440,29 +434,22 @@ async def _build_worker_panel(owner_id: int) -> tuple[str, InlineKeyboardMarkup]
                 identity_info = f"<b>{name_str}</b>{uname_str}{tg_id_str}"
             else:
                 identity_info = "<i>Profil belum tersimpan (hubungkan ulang untuk menampilkan nama)</i>"
-            lines.append(
-                f"• Koneksi <code>#{rec.id}</code> — {status}\n"
-                f"  {identity_info}"
-            )
+            lines.append(f"• Koneksi <code>#{rec.id}</code> — {status}\n  {identity_info}")
             toggle_label = f"⏸ Nonaktifkan #{rec.id}" if rec.is_active else f"▶️ Aktifkan #{rec.id}"
             kb_rows.append([
                 InlineKeyboardButton(text=toggle_label, callback_data=f"worker:toggle:{rec.id}"),
                 InlineKeyboardButton(text=f"🗑 Hapus #{rec.id}", callback_data=f"worker:del:{rec.id}"),
             ])
-        lines.append("\n<i>Session selalu tersimpan terenkripsi dan tidak pernah ditampilkan.</i>")
+        lines.append("\n<i>Session tersimpan terenkripsi dan tidak pernah ditampilkan.</i>")
         text = "\n\n".join(lines)
-
     kb_rows.append([InlineKeyboardButton(text="➕ Hubungkan / Ganti Akun", callback_data="worker:connect")])
-    kb_rows.append([InlineKeyboardButton(text="↩ Board Monitor", callback_data="suite:board_monitor")])
+    kb_rows.append([InlineKeyboardButton(text="↩ Menu Utama", callback_data="suite:home")])
     return text, InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
 
 @router.message(Command("my_monitoring_accounts"))
 async def list_personal_connections(message: Message) -> None:
-    if message.from_user is None:
-        return
-    if message.chat.type != "private":
-        await message.answer("Informasi akun monitoring hanya dapat dilihat melalui chat pribadi bot.")
+    if message.from_user is None or message.chat.type != "private":
         return
     text, markup = await _build_worker_panel(message.from_user.id)
     await message.answer(text, parse_mode="HTML", reply_markup=markup)
@@ -484,6 +471,7 @@ async def cb_worker_connect(callback: CallbackQuery, state: FSMContext) -> None:
         await callback.answer("Khusus chat pribadi bot.", show_alert=True)
         return
     await _cancel_login(callback.from_user.id, state)
+    await _clear_prompt_msgs(callback.bot, callback.from_user.id)
     await state.set_state(TelegramConnect.choose_method)
     await render_callback(
         callback,
@@ -498,12 +486,8 @@ async def cb_worker_connect(callback: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("worker:toggle:"))
 async def cb_worker_toggle(callback: CallbackQuery) -> None:
-    if callback.message is None or callback.message.chat.type != "private":
-        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
-        return
     raw_id = (callback.data or "").split(":", 2)[2]
     if not raw_id.isdigit():
-        await callback.answer("ID tidak valid.", show_alert=True)
         return
     factory = get_session_factory()
     async with factory() as session:
@@ -515,17 +499,13 @@ async def cb_worker_toggle(callback: CallbackQuery) -> None:
         await session.commit()
     text, markup = await _build_worker_panel(callback.from_user.id)
     await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
-    await callback.answer("Status akun diperbarui.")
+    await callback.answer("Status diperbarui.")
 
 
 @router.callback_query(F.data.startswith("worker:del:"))
 async def cb_worker_delete_ask(callback: CallbackQuery) -> None:
-    if callback.message is None or callback.message.chat.type != "private":
-        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
-        return
     raw_id = (callback.data or "").split(":", 2)[2]
     if not raw_id.isdigit():
-        await callback.answer("ID tidak valid.", show_alert=True)
         return
     factory = get_session_factory()
     async with factory() as session:
@@ -537,8 +517,7 @@ async def cb_worker_delete_ask(callback: CallbackQuery) -> None:
     await render_callback(
         callback,
         f"<b>🗑 Hapus Akun Pemantau</b>\n\n"
-        f"Yakin ingin menghapus koneksi <b>{display}</b> (<code>#{raw_id}</code>)?\n"
-        "<i>Arsip board dan keyword yang sudah tersimpan tetap aman.</i>",
+        f"Yakin ingin menghapus koneksi <b>{display}</b> (<code>#{raw_id}</code>)?",
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="✅ Ya, Hapus", callback_data=f"worker:del_ok:{raw_id}"),
@@ -550,12 +529,8 @@ async def cb_worker_delete_ask(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("worker:del_ok:"))
 async def cb_worker_delete_confirm(callback: CallbackQuery) -> None:
-    if callback.message is None or callback.message.chat.type != "private":
-        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
-        return
     raw_id = (callback.data or "").split(":", 2)[2]
     if not raw_id.isdigit():
-        await callback.answer("ID tidak valid.", show_alert=True)
         return
     factory = get_session_factory()
     async with factory() as session:
@@ -572,10 +547,7 @@ async def cb_worker_delete_confirm(callback: CallbackQuery) -> None:
 
 @router.message(Command("disconnect_telegram"))
 async def disconnect_personal_connection(message: Message) -> None:
-    if message.from_user is None:
-        return
-    if message.chat.type != "private":
-        await message.answer("Koneksi akun pribadi hanya dapat dikelola melalui chat pribadi bot.")
+    if message.from_user is None or message.chat.type != "private":
         return
     factory = get_session_factory()
     async with factory() as session:
@@ -590,8 +562,8 @@ async def disconnect_personal_connection(message: Message) -> None:
         record.is_active = False
         await session.commit()
     await message.answer(
-        "⏸ Koneksi akun pribadi dinonaktifkan. Arsip dan konfigurasi board/sumber tetap disimpan.",
+        "⏸ Koneksi akun pribadi dinonaktifkan.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🔌 Buka Panel Akun Pemantau", callback_data="worker:panel")]
+            [InlineKeyboardButton(text="🔌 Panel Akun Pemantau", callback_data="worker:panel")]
         ]),
     )

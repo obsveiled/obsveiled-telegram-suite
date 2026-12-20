@@ -269,16 +269,15 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                     )
                 for deleted_entry in result.deleted_entries:
                     del_text = (
-                        f"🗑 <b>Request dihapus dari board</b>\n"
+                        f"🗑 <b>Request hilang dari board</b>\n"
                         f"Board: <b>{html.escape(board.source_name or 'Request Board')}</b>\n"
                         f"Waktu: {_format_time(event_time, get_settings().timezone)}\n\n"
                         f"<blockquote>{html.escape(deleted_entry[:2400])}</blockquote>\n\n"
-                        "<i>Request tetap disimpan di arsip dengan label Terhapus.</i>"
+                        "<i>Request tetap disimpan di arsip dengan label Hilang dari board.</i>"
                     )
                     await _deliver_user_notification(
                         bot, session, board.owner_id, del_text, "request_board", board_markup
                     )
-
 
 
 async def _ensure_worker_joined(
@@ -287,7 +286,6 @@ async def _ensure_worker_joined(
     chat_id: int,
     chat_username: str | None,
 ) -> None:
-    """Auto-join a public channel/group once so the worker receives live updates."""
     if not chat_username:
         return
     key = (identity_label, chat_id)
@@ -308,17 +306,14 @@ async def _ensure_worker_joined(
         _join_retry_after.pop(key, None)
     except InviteRequestSentError:
         _joined_chats.add(key)
-        logger.info("Join request sent for %s (identity '%s')", target, identity_label)
     except FloodWaitError as exc:
         _join_retry_after[key] = loop.time() + max(60, exc.seconds)
-        logger.warning("FloodWait auto-joining %s; retry in %ss", target, exc.seconds)
     except Exception as exc:
         _join_retry_after[key] = loop.time() + 120
-        logger.warning("Auto-join skipped for %s (%s): %s", target, identity_label, type(exc).__name__)
+        logger.warning("Auto-join skipped for %s: %s", target, type(exc).__name__)
 
 
 async def _auto_join_public_sources(client: TelegramClient, identity_label: str) -> None:
-    """Ensure the worker account joins all active public KeywordSources assigned to it."""
     factory = get_session_factory()
     async with factory() as session:
         sources = list((await session.scalars(
@@ -332,13 +327,7 @@ async def _auto_join_public_sources(client: TelegramClient, identity_label: str)
             await _ensure_worker_joined(client, identity_label, src.chat_id, src.chat_username)
 
 
-async def _notify_board_changes(
-    bot: Bot,
-    session,
-    board: RequestBoard,
-    result,
-    event_time: datetime,
-) -> None:
+async def _notify_board_changes(bot: Bot, session, board: RequestBoard, result, event_time: datetime) -> None:
     if result.archived_count == 0 and not result.deleted_entries:
         return
     await ensure_default_templates(session)
@@ -353,9 +342,7 @@ async def _notify_board_changes(
     ]])
     for entry in result.new_entries:
         plan_name = await get_effective_plan(session, board.owner_id)
-        context = await _user_template_context(
-            session, board.owner_id, event_time, plan_name
-        )
+        context = await _user_template_context(session, board.owner_id, event_time, plan_name)
         context.update({
             "GROUPNAME": board.source_name or "",
             "BOARD_NAME": board.source_name or str(board.message_id),
@@ -363,29 +350,21 @@ async def _notify_board_changes(
             "EVENT_TIME": _format_time(event_time, get_settings().timezone),
         })
         text = await render_message(session, "board_new_request", context)
-        await _deliver_user_notification(
-            bot, session, board.owner_id, text, "request_board", board_markup
-        )
+        await _deliver_user_notification(bot, session, board.owner_id, text, "request_board", board_markup)
     for deleted_entry in result.deleted_entries:
         del_text = (
-            f"🗑 <b>Request dihapus dari board</b>\n"
+            f"⚠️ <b>Request hilang dari board</b>\n"
             f"Board: <b>{html.escape(board.source_name or 'Request Board')}</b>\n"
             f"Waktu: {_format_time(event_time, get_settings().timezone)}\n\n"
             f"<blockquote>{html.escape(deleted_entry[:2400])}</blockquote>\n\n"
-            "<i>Request tetap disimpan di arsip dengan label Terhapus.</i>"
+            "<i>Request tetap disimpan di arsip dengan label Hilang dari board.</i>"
         )
-        await _deliver_user_notification(
-            bot, session, board.owner_id, del_text, "request_board", board_markup
-        )
+        await _deliver_user_notification(bot, session, board.owner_id, del_text, "request_board", board_markup)
 
 
 async def _poll_board_snapshots(
-    bot: Bot,
-    client: TelegramClient,
-    identity_label: str,
-    only_unseeded: bool = False,
+    bot: Bot, client: TelegramClient, identity_label: str, only_unseeded: bool = False
 ) -> None:
-    """Scan active boards: initial scan archives entries with 1 summary; subsequent scans diff & notify."""
     factory = get_session_factory()
     async with factory() as session:
         query = select(RequestBoard).where(
@@ -398,24 +377,19 @@ async def _poll_board_snapshots(
         if not boards:
             return
         allowed_board_ids = await _allowed_request_board_ids(session)
-        boards = [board for board in boards if board.id in allowed_board_ids]
+        boards = [b for b in boards if b.id in allowed_board_ids]
         loop = asyncio.get_running_loop()
         for board in boards:
-            board_id = board.id
-            if loop.time() < _seed_retry_after.get(board_id, 0):
+            if loop.time() < _seed_retry_after.get(board.id, 0):
                 continue
-            lock = _board_locks.setdefault(board_id, asyncio.Lock())
+            lock = _board_locks.setdefault(board.id, asyncio.Lock())
             async with lock:
                 try:
                     if board.chat_username:
                         await _ensure_worker_joined(client, identity_label, board.chat_id, board.chat_username)
                     message = await client.get_messages(board.chat_id, ids=board.message_id)
                     if message is None:
-                        _seed_retry_after[board_id] = loop.time() + 60
-                        logger.warning(
-                            "Board message unavailable (board_id=%s, chat_id=%s, message_id=%s)",
-                            board_id, board.chat_id, board.message_id,
-                        )
+                        _seed_retry_after[board.id] = loop.time() + 60
                         continue
                     event_time = message.edit_date or message.date or datetime.now(timezone.utc)
                     is_first_scan = (
@@ -423,9 +397,9 @@ async def _poll_board_snapshots(
                         and (board.last_snapshot_json or "[]").strip() in {"", "[]"}
                     )
                     result = await process_board_snapshot(
-                        session, board_id, message.message, message.id, event_time
+                        session, board.id, message.message, message.id, event_time
                     )
-                    _seed_retry_after.pop(board_id, None)
+                    _seed_retry_after.pop(board.id, None)
                     if is_first_scan:
                         board_url = (
                             f"https://t.me/{board.chat_username.lstrip('@')}/{board.message_id}"
@@ -439,33 +413,21 @@ async def _poll_board_snapshots(
                             f"✅ <b>Scan awal selesai!</b>\n"
                             f"Board: <b>{html.escape(board.source_name or 'Request Board')}</b>\n"
                             f"Total request tersimpan di arsip: <b>{result.total_visible_entries}</b>\n\n"
-                            "<i>Notifikasi berikutnya akan dikirim hanya saat ada request baru atau terhapus.</i>"
+                            "<i>Notifikasi berikutnya dikirim hanya saat ada request baru di atas atau request hilang di tengah.</i>"
                         )
-                        await _deliver_user_notification(
-                            bot, session, board.owner_id, summary, "request_board", markup
-                        )
-                        logger.info("Board initial scan completed (board_id=%s, entries=%s)", board_id, result.total_visible_entries)
+                        await _deliver_user_notification(bot, session, board.owner_id, summary, "request_board", markup)
                     elif result.archived_count > 0 or result.deleted_entries:
                         await _notify_board_changes(bot, session, board, result, event_time)
-                        logger.info(
-                            "Board polled changes (board_id=%s, new=%s, deleted=%s)",
-                            board_id, result.archived_count, len(result.deleted_entries),
-                        )
                 except FloodWaitError as exc:
                     await session.rollback()
-                    _seed_retry_after[board_id] = loop.time() + max(30, exc.seconds)
-                    logger.warning(
-                        "FloodWait while polling board_id=%s; retrying after %s seconds",
-                        board_id, exc.seconds,
-                    )
+                    _seed_retry_after[board.id] = loop.time() + max(30, exc.seconds)
                 except Exception:
                     await session.rollback()
-                    _seed_retry_after[board_id] = loop.time() + 60
-                    logger.exception("Could not poll board_id=%s", board_id)
+                    _seed_retry_after[board.id] = loop.time() + 60
+                    logger.exception("Could not poll board_id=%s", board.id)
 
 
 async def _seed_loop(bot: Bot, client: TelegramClient, identity_label: str) -> None:
-    """Fast discovery for new/recheck boards (5s) + periodic fallback poll (30s)."""
     last_full_poll = 0.0
     loop = asyncio.get_running_loop()
     while True:
@@ -510,10 +472,10 @@ async def _handle_new_message(bot: Bot, identity_label: str, event) -> None:
                         session,
                         src.owner_id,
                         (
-                            f"⚠️ <b>Menfess Monitor dijeda</b>\n"
+                            f"⚠️ <b>Scan WTB dijeda</b>\n"
                             f"Sumber <b>{html.escape(src.chat_title)}</b> berubah menjadi privat "
                             f"(username publik tidak lagi tersedia).\n"
-                            f"Menfess Monitor hanya mendukung grup/channel publik."
+                            f"Scan WTB hanya mendukung grup/channel publik."
                         ),
                         "keyword_alert",
                     )

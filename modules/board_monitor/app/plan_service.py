@@ -36,16 +36,9 @@ PLAN_DEFAULTS = {
     },
 }
 OWNER_UNLIMITED_PLAN = SimpleNamespace(
-    plan_name="owner",
-    max_boards=999_999,
-    max_keyword_sources=999_999,
-    max_keywords=999_999,
-    allow_dm=True,
-    allow_groups=True,
-    allow_channels=True,
-    daily_digest=True,
-    keyword_alert=True,
-    request_board=True,
+    plan_name="owner", max_boards=999_999, max_keyword_sources=999_999, max_keywords=999_999,
+    allow_dm=True, allow_groups=True, allow_channels=True, daily_digest=True,
+    keyword_alert=True, request_board=True,
 )
 EDITABLE_LIMITS = {"max_boards", "max_keyword_sources", "max_keywords"}
 EDITABLE_FEATURES = {

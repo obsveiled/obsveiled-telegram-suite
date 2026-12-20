@@ -55,13 +55,13 @@ def _settings_keyboard(plan_name: str) -> InlineKeyboardMarkup:
     rows = []
     fields = [
         ("max_boards", "Maks. Request Board"),
-        ("max_keyword_sources", "Maks. base channel Keyword Alert"),
+        ("max_keyword_sources", "Maks. base channel Scan WTB"),
         ("max_keywords", "Maks. keyword"),
         ("allow_dm", "Notifikasi DM"),
         ("allow_groups", "Notifikasi grup"),
         ("allow_channels", "Notifikasi channel"),
         ("daily_digest", "Daily digest"),
-        ("keyword_alert", "Fitur Keyword Alert"),
+        ("keyword_alert", "Fitur Scan WTB"),
         ("request_board", "Fitur Request Board"),
     ]
     for field, label in fields:
@@ -120,13 +120,13 @@ async def handle_plan_callback(callback: CallbackQuery, state: FSMContext) -> No
             plan = await get_plan(session, plan_name)
             values = [
                 ("max_boards", "Request Board"),
-                ("max_keyword_sources", "Base channel Keyword Alert"),
+                ("max_keyword_sources", "Base channel Scan WTB"),
                 ("max_keywords", "Keyword"),
                 ("allow_dm", "Notifikasi DM"),
                 ("allow_groups", "Notifikasi grup"),
                 ("allow_channels", "Notifikasi channel"),
                 ("daily_digest", "Daily digest"),
-                ("keyword_alert", "Fitur Keyword Alert"),
+                ("keyword_alert", "Fitur Scan WTB"),
                 ("request_board", "Fitur Request Board"),
             ]
             summary = "\n".join(

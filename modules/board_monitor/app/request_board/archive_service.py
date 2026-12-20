@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import RequestBoard, RequestEntry
 from app.request_board.parser import (
     diff_masterpoll_snapshots,
+    find_middle_removed_entries,
     normalize_entry,
     parse_masterpoll_entries,
 )
@@ -27,25 +28,8 @@ class SnapshotProcessResult:
     deleted_entries: tuple[str, ...] = ()
 
 
-def _find_removed_entries(previous_entries: list[str], current_entries: list[str]) -> list[str]:
-    """Return entries present in previous snapshot that are missing from current (multiset diff)."""
-    remaining = Counter(normalize_entry(item) for item in current_entries)
-    removed: list[str] = []
-    for item in previous_entries:
-        key = normalize_entry(item)
-        if remaining[key] > 0:
-            remaining[key] -= 1
-        else:
-            removed.append(item)
-    return removed
-
-
 def _find_added_entries(previous_entries: list[str], current_entries: list[str]) -> list[str]:
-    """Return only entries not already present in the previous snapshot (order preserved).
-
-    Uses normalized text multiset counting so appending at the bottom, inserting at the
-    top, or removing/editing an older item never re-lists already-known requests.
-    """
+    """Return only entries not already present in the previous snapshot."""
     remaining = Counter(normalize_entry(item) for item in previous_entries)
     added: list[str] = []
     for item in current_entries:
@@ -64,13 +48,6 @@ async def process_board_snapshot(
     source_message_id: int,
     observed_at: datetime | None = None,
 ) -> SnapshotProcessResult:
-    """Diff and archive a newly observed message snapshot.
-
-    Entries already present in the previous snapshot are never re-archived or
-    re-notified even if MasterPoll appends at the bottom or shifts order.
-    Entries removed from the board are soft-deleted (marked is_deleted=True)
-    rather than removed from the archive table.
-    """
     board = await session.scalar(
         select(RequestBoard).where(RequestBoard.id == board_id).with_for_update()
     )
@@ -102,13 +79,11 @@ async def process_board_snapshot(
         )
 
     diff = diff_masterpoll_snapshots(previous_entries, current_entries)
-    # Only archive genuinely new entries; never re-list entries already seen in previous snapshot.
-    if diff.continuous:
-        added_entries = list(diff.new_entries)
-    else:
-        added_entries = _find_added_entries(previous_entries, current_entries)
-    deleted_texts = _find_removed_entries(previous_entries, current_entries)
+    added_entries = list(diff.new_entries) if diff.continuous else _find_added_entries(previous_entries, current_entries)
+    # Only flag genuine mid-board disappearances; bottom scroll-off ("tenggelam") is ignored.
+    deleted_texts = find_middle_removed_entries(previous_entries, current_entries)
     timestamp = observed_at or datetime.now(timezone.utc)
+
     for entry_text in added_entries:
         session.add(RequestEntry(
             board_id=board.id,

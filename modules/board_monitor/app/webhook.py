@@ -22,7 +22,6 @@ from app.fsm_storage import PersistentFSMStorage
 from app.template_service import render_message
 from app.handlers.destinations import router as destinations_router
 from app.handlers.keyword_alert import router as keyword_alert_router
-from app.handlers.group_channel_manager import router as group_channel_manager_router
 from app.handlers.menu import router as menu_router
 from app.handlers.monitoring_accounts import router as monitoring_accounts_router
 from app.handlers.owner_dashboard import router as owner_dashboard_router
@@ -96,7 +95,6 @@ def build_dispatcher() -> Dispatcher:
         monitoring_accounts_router,
         request_boards_router,
         keyword_alert_router,
-        group_channel_manager_router,
         menu_router,
     ):
         dp.include_router(router)

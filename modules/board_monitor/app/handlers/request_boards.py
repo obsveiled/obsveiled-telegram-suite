@@ -54,32 +54,7 @@ async def start_add_board(message: Message, state: FSMContext) -> None:
         "Contoh link privat: <code>https://t.me/c/123456789/123</code>\n\n"
         "Pilih akun monitoring yang sudah bergabung dan dapat membaca sumber tersebut.",
         parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="↩ Kembali", callback_data="menu:boards")
-        ]]),
     )
-
-
-@router.callback_query(F.data == "board_add:start")
-async def cb_start_add_board(callback: CallbackQuery, state: FSMContext) -> None:
-    if callback.message is None or callback.message.chat.type != "private":
-        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
-        return
-    await state.clear()
-    await state.set_state(AddBoard.waiting_for_link)
-    await render_callback(
-        callback,
-        "📌 <b>Tambah Request Board</b>\n"
-        "Kirim link pesan MasterPoll yang ingin dipantau.\n\n"
-        "Contoh link publik: <code>https://t.me/nama_grup/123</code>\n"
-        "Contoh link privat: <code>https://t.me/c/123456789/123</code>\n\n"
-        "Kirim /cancel untuk batal.",
-        parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="↩ Kembali", callback_data="menu:boards")
-        ]]),
-    )
-    await callback.answer()
 
 
 @router.message(AddBoard.waiting_for_link)
@@ -433,7 +408,7 @@ async def _build_archive_view(
     ]
     for index, entry in enumerate(entries, start=(page - 1) * page_size + 1):
         warning = " ⚠️" if not entry.continuity_confirmed else ""
-        deleted_badge = " · 🗑 <b>Terhapus</b>" if getattr(entry, "is_deleted", False) else ""
+        deleted_badge = " · ⚠️ <b>Hilang dari board</b>" if getattr(entry, "is_deleted", False) else ""
         lines.append(
             f"<b>#{index}{warning}</b> · {entry.captured_at.strftime('%d-%m-%Y %H:%M')}{deleted_badge}\n"
             f"<blockquote>{html.escape(entry.entry_text[:1200])}</blockquote>"
@@ -573,6 +548,28 @@ async def remove_board(message: Message) -> None:
     await message.answer("⏸ Board dinonaktifkan. Arsip lama tetap tersimpan.")
 
 
+@router.callback_query(F.data == "board_add:start")
+async def cb_start_add_board(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(AddBoard.waiting_for_link)
+    await render_callback(
+        callback,
+        "📌 <b>Tambah Request Board</b>\n"
+        "Kirim link pesan MasterPoll yang ingin dipantau.\n\n"
+        "Contoh link publik: <code>https://t.me/nama_grup/123</code>\n"
+        "Contoh link privat: <code>https://t.me/c/123456789/123</code>\n\n"
+        "Kirim /cancel untuk batal.",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="↩ Kembali", callback_data="menu:boards")
+        ]]),
+    )
+    await callback.answer()
+
+
 @router.callback_query(F.data.startswith("board_del_req:"))
 async def cb_board_delete_request_start(callback: CallbackQuery, state: FSMContext) -> None:
     if callback.message is None or callback.message.chat.type != "private":
@@ -628,10 +625,7 @@ async def receive_delete_request_number(message: Message, state: FSMContext) -> 
         await message.answer(text, parse_mode="HTML", reply_markup=markup, disable_web_page_preview=True)
         return
     if not raw.isdigit() or int(raw) < 1:
-        await message.answer(
-            "Kirim angka nomor request yang valid (contoh: <code>1</code>), atau /cancel untuk batal.",
-            parse_mode="HTML",
-        )
+        await message.answer("Kirim angka nomor request yang valid (contoh: <code>1</code>), atau /cancel.", parse_mode="HTML")
         return
     num = int(raw)
     factory = get_session_factory()
@@ -647,10 +641,7 @@ async def receive_delete_request_number(message: Message, state: FSMContext) -> 
             .offset(num - 1).limit(1)
         )
         if entry is None:
-            await message.answer(
-                f"Request nomor <b>#{num}</b> tidak ditemukan. Coba nomor lain atau /cancel.",
-                parse_mode="HTML",
-            )
+            await message.answer(f"Request nomor <b>#{num}</b> tidak ditemukan.", parse_mode="HTML")
             return
         await session.delete(entry)
         await session.commit()
@@ -658,9 +649,7 @@ async def receive_delete_request_number(message: Message, state: FSMContext) -> 
     text, markup = await _build_archive_view(message.from_user.id, board_id, page)
     await message.answer(
         f"✅ Request <b>#{num}</b> berhasil dihapus.\n\n{text}",
-        parse_mode="HTML",
-        reply_markup=markup,
-        disable_web_page_preview=True,
+        parse_mode="HTML", reply_markup=markup, disable_web_page_preview=True,
     )
 
 
@@ -671,7 +660,6 @@ async def cb_board_clear_ask(callback: CallbackQuery) -> None:
         return
     raw_id = (callback.data or "").split(":", 1)[1]
     if not raw_id.isdigit():
-        await callback.answer("Pilihan tidak valid.", show_alert=True)
         return
     board_id = int(raw_id)
     factory = get_session_factory()
@@ -689,16 +677,14 @@ async def cb_board_clear_ask(callback: CallbackQuery) -> None:
     await render_callback(
         callback,
         f"<b>🧹 Hapus Semua Request</b>\n\n"
-        f"Kamu yakin ingin menghapus <b>{total}</b> request dari arsip board "
+        f"Yakin ingin menghapus <b>{total}</b> request dari arsip board "
         f"<b>{html.escape(board.source_name or 'Request Board')}</b>?\n"
         "<i>Board tetap aktif dipantau dan request lama yang masih di board tidak akan di-list ulang.</i>",
         parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [
-                InlineKeyboardButton(text="✅ Ya, Hapus Semua", callback_data=f"board_clear_ok:{board_id}"),
-                InlineKeyboardButton(text="❌ Batal", callback_data=f"board_arch:{board_id}:1"),
-            ]
-        ]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✅ Ya, Hapus Semua", callback_data=f"board_clear_ok:{board_id}"),
+            InlineKeyboardButton(text="❌ Batal", callback_data=f"board_arch:{board_id}:1"),
+        ]]),
     )
     await callback.answer()
 
@@ -710,7 +696,6 @@ async def cb_board_clear_confirm(callback: CallbackQuery) -> None:
         return
     raw_id = (callback.data or "").split(":", 1)[1]
     if not raw_id.isdigit():
-        await callback.answer("Pilihan tidak valid.", show_alert=True)
         return
     board_id = int(raw_id)
     factory = get_session_factory()
@@ -733,17 +718,10 @@ async def cmd_delete_request(message: Message) -> None:
         return
     parts = (message.text or "").split()
     if len(parts) != 3 or not parts[1].isdigit() or not parts[2].lstrip("#").isdigit():
-        await message.answer(
-            "Format: <code>/delete_request ID_BOARD NOMOR</code>\n"
-            "Atau buka /my_boards → Arsip → klik tombol <b>🗑 Hapus #</b>.",
-            parse_mode="HTML",
-        )
+        await message.answer("Format: <code>/delete_request ID_BOARD NOMOR</code>", parse_mode="HTML")
         return
     board_id = int(parts[1])
     num = int(parts[2].lstrip("#"))
-    if num < 1:
-        await message.answer("Nomor request harus minimal 1.")
-        return
     factory = get_session_factory()
     async with factory() as session:
         board = await session.get(RequestBoard, board_id)
