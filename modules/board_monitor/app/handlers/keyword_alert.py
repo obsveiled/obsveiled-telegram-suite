@@ -18,6 +18,7 @@ from app.database import (
     MonitoringIdentity,
     get_session_factory,
 )
+from app.handlers.ui import render_callback
 from app.keyword_alert.service import (
     add_keyword_rule,
     add_keyword_source,
@@ -160,7 +161,7 @@ async def choose_keyword_identity(callback: CallbackQuery, state: FSMContext) ->
         await state.clear()
         await callback.answer("Dibatalkan.")
         if callback.message:
-            await callback.message.answer("Penambahan base channel dibatalkan.")
+           await render_callback(callback, "Penambahan base channel dibatalkan.", parse_mode=None) 
         return
     if not action.isdigit():
         await callback.answer("Pilihan tidak valid.", show_alert=True)
@@ -205,7 +206,7 @@ async def choose_keyword_identity(callback: CallbackQuery, state: FSMContext) ->
             })
             await state.clear()
             if callback.message:
-                await callback.message.answer(limit_text, parse_mode="HTML")
+                await render_callback(callback, limit_text, parse_mode="HTML")
             await callback.answer()
             return
         source = await add_keyword_source(
@@ -214,7 +215,8 @@ async def choose_keyword_identity(callback: CallbackQuery, state: FSMContext) ->
 
     await state.clear()
     if callback.message:
-        await callback.message.answer(
+        await render_callback(
+            callback,
             "✅ <b>Base channel berhasil ditambahkan!</b>\n"
             f"ID sumber: <code>{source.id}</code>\n"
             f"Nama: <b>{html.escape(title)}</b>\n"
