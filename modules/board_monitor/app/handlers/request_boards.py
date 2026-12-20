@@ -119,9 +119,9 @@ async def receive_board_link(message: Message, state: FSMContext) -> None:
 
     if not identities:
         await state.clear()
-        await message.answer("⚠️ Belum ada akun monitoring yang aktif.
+        await message.answer("⚠️ Belum ada akun monitoring yang aktif.\n\n"
 
-Hubungkan akun Telegram pribadi dengan /connect_telegram, atau minta Owner mengaktifkan worker melalui /owner_dashboard.")
+"Hubungkan akun Telegram pribadi dengan /connect_telegram, atau minta Owner mengaktifkan worker melalui /owner_dashboard.")
         return
 
     await state.update_data(
