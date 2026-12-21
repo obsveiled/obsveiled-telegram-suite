@@ -36,6 +36,7 @@ def _catalog_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text=spec.title, callback_data=f"tpl:edit:{key}")]
         for key, spec in TEMPLATE_SPECS.items()
     ]
+    rows.append([InlineKeyboardButton(text="↩ Panel Owner", callback_data="owner:panel")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -63,6 +64,25 @@ async def open_template_manager(message: Message, state: FSMContext) -> None:
         reply_markup=_catalog_keyboard(),
         parse_mode="HTML",
     )
+
+
+@router.callback_query(F.data == "tpl:open")
+async def open_template_catalog_cb(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await _is_owner(callback.from_user.id):
+        await callback.answer("Khusus Owner.", show_alert=True)
+        return
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Pengaturan Owner hanya dapat digunakan di chat pribadi.", show_alert=True)
+        return
+    await state.clear()
+    await render_callback(
+        callback,
+        "<b>📝 Pengaturan Wording Bot</b>\nPilih pesan yang ingin kamu ubah. "
+        "Format HTML Telegram dan placeholder akan divalidasi sebelum disimpan.",
+        reply_markup=_catalog_keyboard(),
+        parse_mode="HTML",
+    )
+    await callback.answer()
 
 
 @router.callback_query(F.data.startswith("tpl:"))

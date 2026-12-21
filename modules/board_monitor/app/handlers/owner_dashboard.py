@@ -52,6 +52,7 @@ def _panel_keyboard(identities: list[MonitoringIdentity], viewer_is_owner: bool)
         ],
         [
             InlineKeyboardButton(text="⚙️ Paket & Limit", callback_data="plan:back"),
+            InlineKeyboardButton(text="📝 Edit Wording", callback_data="tpl:open"),
         ],
     ]
     if viewer_is_owner:

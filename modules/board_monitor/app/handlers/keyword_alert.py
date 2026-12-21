@@ -756,27 +756,144 @@ async def _save_keyword_term(message: Message, raw_term: str, is_banned: bool) -
     await message.answer(text, parse_mode="HTML", reply_markup=_kw_back_markup())
 
 
-@router.callback_query(F.data == "kw_ui:list_sources")
-async def cb_kw_list_sources(callback: CallbackQuery) -> None:
-    if callback.message is None or callback.message.chat.type != "private":
-        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
-        return
+def _short_kw_label(value: str, limit: int = 24) -> str:
+    clean = " ".join(value.split())
+    return clean if len(clean) <= limit else clean[: limit - 1] + "…"
+
+
+async def _render_sources_list(callback: CallbackQuery) -> None:
     factory = get_session_factory()
     async with factory() as session:
         rows = list((await session.scalars(
             select(KeywordSource).where(KeywordSource.owner_id == callback.from_user.id)
             .order_by(KeywordSource.id)
         )).all())
+    kb_rows: list[list[InlineKeyboardButton]] = []
     if not rows:
-        text = "Belum ada sumber Scan WTB."
+        text = "<b>📋 Sumber Scan WTB</b>\n\nBelum ada sumber yang ditambahkan."
     else:
-        lines = ["<b>📋 Sumber Scan WTB Kamu</b>\n"]
+        text = "<b>📋 Sumber Scan WTB</b>\n\nPilih sumber untuk mengaktifkan, menonaktifkan, atau menghapus:"
         for r in rows:
-            st = "🟢 Aktif" if r.is_active else "⏸ Nonaktif"
-            lines.append(f"• #{r.id} <b>{html.escape(r.chat_title)}</b> — {st}")
-        text = "\n".join(lines)
-    await render_callback(callback, text, parse_mode="HTML", reply_markup=_kw_back_markup())
+            icon = "🟢" if r.is_active else "⏸"
+            kb_rows.append([
+                InlineKeyboardButton(
+                    text=f"{icon} {_short_kw_label(r.chat_title, 26)}",
+                    callback_data=f"kw_src:view:{r.id}",
+                )
+            ])
+    kb_rows.append([InlineKeyboardButton(text="➕ Tambah Sumber", callback_data="kw_ui:add_source")])
+    kb_rows.append([InlineKeyboardButton(text="↩ Menu Scan WTB", callback_data="menu:keywords")])
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows))
+
+
+async def _render_rules_list(callback: CallbackQuery, *, is_banned: bool) -> None:
+    factory = get_session_factory()
+    async with factory() as session:
+        rows = list((await session.scalars(
+            select(KeywordRule).where(
+                KeywordRule.owner_id == callback.from_user.id,
+                KeywordRule.is_banned.is_(is_banned),
+            ).order_by(KeywordRule.id)
+        )).all())
+    kind = "Banned Keyword" if is_banned else "Keyword"
+    emoji = "🚫" if is_banned else "🔑"
+    add_cb = "kw_ui:add_banned" if is_banned else "kw_ui:add_kw"
+    add_label = "🚫 Tambah Banned" if is_banned else "➕ Tambah Keyword"
+    kb_rows: list[list[InlineKeyboardButton]] = []
+    if not rows:
+        text = f"<b>{emoji} {kind} Scan WTB</b>\n\nBelum ada {kind.lower()} yang tersimpan."
+    else:
+        text = f"<b>{emoji} {kind} Scan WTB</b>\n\nPilih item untuk mengaktifkan, menonaktifkan, atau menghapus:"
+        for r in rows:
+            icon = "🟢" if r.is_active else "⏸"
+            kb_rows.append([
+                InlineKeyboardButton(
+                    text=f"{icon} {_short_kw_label(r.keyword, 26)}",
+                    callback_data=f"kw_rule:view:{r.id}",
+                )
+            ])
+    kb_rows.append([InlineKeyboardButton(text=add_label, callback_data=add_cb)])
+    kb_rows.append([InlineKeyboardButton(text="↩ Menu Scan WTB", callback_data="menu:keywords")])
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows))
+
+
+@router.callback_query(F.data == "kw_ui:list_sources")
+async def cb_kw_list_sources(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    await _render_sources_list(callback)
     await callback.answer()
+
+
+@router.callback_query(F.data.startswith("kw_src:view:"))
+async def cb_kw_source_view(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    source_id = int((callback.data or "").split(":")[2])
+    factory = get_session_factory()
+    async with factory() as session:
+        src = await session.get(KeywordSource, source_id)
+    if src is None or src.owner_id != callback.from_user.id:
+        await callback.answer("Sumber tidak ditemukan.", show_alert=True)
+        return
+    status_label = "🟢 Aktif" if src.is_active else "⏸ Nonaktif"
+    toggle_label = "⏸ Nonaktifkan" if src.is_active else "▶️ Aktifkan"
+    username_line = f"@{html.escape(src.chat_username)}" if src.chat_username else f"<code>{src.chat_id}</code>"
+    text = (
+        f"<b>📡 Detail Sumber #{src.id}</b>\n\n"
+        f"Nama: <b>{html.escape(src.chat_title)}</b>\n"
+        f"Target: {username_line}\n"
+        f"Status: <b>{status_label}</b>\n\n"
+        "<i>Semua keyword dan banned word aktifmu otomatis berlaku di sumber ini.</i>"
+    )
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text=toggle_label, callback_data=f"kw_src:toggle:{src.id}"),
+            InlineKeyboardButton(text="🗑 Hapus", callback_data=f"kw_src:del:{src.id}"),
+        ],
+        [InlineKeyboardButton(text="↩ Daftar Sumber", callback_data="kw_ui:list_sources")],
+    ])
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("kw_src:toggle:"))
+async def cb_kw_source_toggle(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    source_id = int((callback.data or "").split(":")[2])
+    factory = get_session_factory()
+    async with factory() as session:
+        src = await session.get(KeywordSource, source_id)
+        if src is None or src.owner_id != callback.from_user.id:
+            await callback.answer("Sumber tidak ditemukan.", show_alert=True)
+            return
+        src.is_active = not src.is_active
+        new_state = src.is_active
+        await session.commit()
+    await callback.answer("Sumber diaktifkan." if new_state else "Sumber dinonaktifkan.")
+    await _render_sources_list(callback)
+
+
+@router.callback_query(F.data.startswith("kw_src:del:"))
+async def cb_kw_source_delete(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    source_id = int((callback.data or "").split(":")[2])
+    factory = get_session_factory()
+    async with factory() as session:
+        src = await session.get(KeywordSource, source_id)
+        if src is None or src.owner_id != callback.from_user.id:
+            await callback.answer("Sumber tidak ditemukan.", show_alert=True)
+            return
+        await session.delete(src)
+        await session.commit()
+    await callback.answer("Sumber dihapus.")
+    await _render_sources_list(callback)
 
 
 @router.callback_query(F.data == "kw_ui:list_kw")
@@ -784,24 +901,7 @@ async def cb_kw_list_keywords(callback: CallbackQuery) -> None:
     if callback.message is None or callback.message.chat.type != "private":
         await callback.answer("Khusus chat pribadi bot.", show_alert=True)
         return
-    factory = get_session_factory()
-    async with factory() as session:
-        rows = list((await session.scalars(
-            select(KeywordRule).where(
-                KeywordRule.owner_id == callback.from_user.id,
-                KeywordRule.is_banned.is_(False),
-            ).order_by(KeywordRule.id)
-        )).all())
-    if not rows:
-        text = "Belum ada keyword Scan WTB yang tersimpan."
-    else:
-        lines = ["<b>🔑 Keyword Scan WTB Kamu</b>\n"]
-        for r in rows:
-            st = "🟢 Aktif" if r.is_active else "⏸ Nonaktif"
-            mode = "otomatis"
-            lines.append(f"• #{r.id} <b>{html.escape(r.keyword)}</b> — {st}")
-        text = "\n".join(lines)
-    await render_callback(callback, text, parse_mode="HTML", reply_markup=_kw_back_markup())
+    await _render_rules_list(callback, is_banned=False)
     await callback.answer()
 
 
@@ -810,20 +910,78 @@ async def cb_kw_list_banned(callback: CallbackQuery) -> None:
     if callback.message is None or callback.message.chat.type != "private":
         await callback.answer("Khusus chat pribadi bot.", show_alert=True)
         return
+    await _render_rules_list(callback, is_banned=True)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("kw_rule:view:"))
+async def cb_kw_rule_view(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    rule_id = int((callback.data or "").split(":")[2])
     factory = get_session_factory()
     async with factory() as session:
-        rows = list((await session.scalars(
-            select(KeywordRule).where(
-                KeywordRule.owner_id == callback.from_user.id,
-                KeywordRule.is_banned.is_(True),
-            ).order_by(KeywordRule.id)
-        )).all())
-    if not rows:
-        text = "Belum ada banned keyword Scan WTB."
-    else:
-        lines = ["<b>🚫 Banned Keyword Scan WTB</b>\n"]
-        for r in rows:
-            lines.append(f"• #{r.id} <b>{html.escape(r.keyword)}</b>")
-        text = "\n".join(lines)
-    await render_callback(callback, text, parse_mode="HTML", reply_markup=_kw_back_markup())
+        rule = await session.get(KeywordRule, rule_id)
+    if rule is None or rule.owner_id != callback.from_user.id:
+        await callback.answer("Data tidak ditemukan.", show_alert=True)
+        return
+    kind = "Banned Keyword" if rule.is_banned else "Keyword"
+    emoji = "🚫" if rule.is_banned else "🔑"
+    status_label = "🟢 Aktif" if rule.is_active else "⏸ Nonaktif"
+    toggle_label = "⏸ Nonaktifkan" if rule.is_active else "▶️ Aktifkan"
+    back_cb = "kw_ui:list_banned" if rule.is_banned else "kw_ui:list_kw"
+    text = (
+        f"<b>{emoji} Detail {kind} #{rule.id}</b>\n\n"
+        f"Kata: <b>{html.escape(rule.keyword)}</b>\n"
+        f"Status: <b>{status_label}</b>\n"
+        f"Cakupan: Berlaku di semua sumber aktif"
+    )
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text=toggle_label, callback_data=f"kw_rule:toggle:{rule.id}"),
+            InlineKeyboardButton(text="🗑 Hapus", callback_data=f"kw_rule:del:{rule.id}"),
+        ],
+        [InlineKeyboardButton(text=f"↩ Daftar {kind}", callback_data=back_cb)],
+    ])
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
     await callback.answer()
+
+
+@router.callback_query(F.data.startswith("kw_rule:toggle:"))
+async def cb_kw_rule_toggle(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    rule_id = int((callback.data or "").split(":")[2])
+    factory = get_session_factory()
+    async with factory() as session:
+        rule = await session.get(KeywordRule, rule_id)
+        if rule is None or rule.owner_id != callback.from_user.id:
+            await callback.answer("Data tidak ditemukan.", show_alert=True)
+            return
+        rule.is_active = not rule.is_active
+        new_state = rule.is_active
+        is_banned = rule.is_banned
+        await session.commit()
+    await callback.answer("Diaktifkan." if new_state else "Dinonaktifkan.")
+    await _render_rules_list(callback, is_banned=is_banned)
+
+
+@router.callback_query(F.data.startswith("kw_rule:del:"))
+async def cb_kw_rule_delete(callback: CallbackQuery) -> None:
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    rule_id = int((callback.data or "").split(":")[2])
+    factory = get_session_factory()
+    async with factory() as session:
+        is_banned = False
+        rule = await session.get(KeywordRule, rule_id)
+        if rule is None or rule.owner_id != callback.from_user.id:
+            await callback.answer("Data tidak ditemukan.", show_alert=True)
+            return
+        is_banned = rule.is_banned
+        await delete_keyword_rule(session, callback.from_user.id, rule_id)
+    await callback.answer("Berhasil dihapus.")
+    await _render_rules_list(callback, is_banned=is_banned)

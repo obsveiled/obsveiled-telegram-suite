@@ -286,7 +286,7 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     elif action == "keywords":
         text = (
             "<b>🔎 Scan WTB</b>\n\n"
-            "Pilih aksi di bawah — tidak perlu hafal command panjang:"
+            "Pantau channel dan grup publik berdasarkan kata kunci serta kata terlarang."
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
             [
