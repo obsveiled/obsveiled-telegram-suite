@@ -90,7 +90,23 @@ async def process_board_snapshot(
         )).all())
         added_entries = _find_added_entries(existing_texts, current_entries)
     else:
-        added_entries = list(diff.new_entries) if diff.continuous else _find_added_entries(previous_entries, current_entries)
+        if diff.continuous:
+            added_entries = list(diff.new_entries)
+        else:
+            # In Anonymous Board, TOP = newest and BOTTOM = oldest.
+            # When continuity breaks (e.g. a top/middle entry is deleted and older
+            # bottom entries scroll up into view), only treat entries ABOVE the first
+            # recognized anchor item as genuinely new — never bottom scroll-ups.
+            prev_norm = {normalize_entry(item) for item in previous_entries}
+            first_anchor_idx = next(
+                (idx for idx, item in enumerate(current_entries) if normalize_entry(item) in prev_norm),
+                None,
+            )
+            top_slice = current_entries[:first_anchor_idx] if first_anchor_idx is not None else current_entries
+            added_entries = _find_added_entries(previous_entries, top_slice)
+    # Reverse top-to-bottom slice so oldest new entry is inserted/sent first and
+    # the NEWEST entry receives the highest DB id and appears last (most recent) in chat.
+    added_entries = list(reversed(added_entries))
     # Only flag genuine mid-board disappearances; bottom scroll-off ("tenggelam") is ignored.
     deleted_texts = find_middle_removed_entries(previous_entries, current_entries)
     timestamp = observed_at or datetime.now(timezone.utc)

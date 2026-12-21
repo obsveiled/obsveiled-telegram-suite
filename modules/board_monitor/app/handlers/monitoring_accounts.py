@@ -20,6 +20,7 @@ from telethon.sessions import StringSession
 
 from app.config import get_settings
 from app.database import MonitoringIdentity, get_session_factory
+from app.access_service import get_user_rank
 from app.handlers.ui import render_callback
 from app.session_vault import encrypt_session_string, save_monitoring_identity
 
@@ -129,6 +130,17 @@ async def begin_personal_connection(message: Message, state: FSMContext) -> None
         return
     if message.chat.type != "private":
         await message.answer("Hubungkan akun melalui chat pribadi bot.")
+        return
+    factory = get_session_factory()
+    async with factory() as db:
+        rank = await get_user_rank(db, message.from_user.id)
+    if rank == "basic":
+        await message.answer(
+            "💎 <b>Worker Pribadi khusus VIP</b>\n\n"
+            "Akun Basic otomatis memakai worker bersama milik bot. "
+            "Upgrade ke <b>VIP</b> untuk menghubungkan akun Telegram pemantau pribadi sendiri.",
+            parse_mode="HTML",
+        )
         return
     await _cancel_login(message.from_user.id, state)
     try:
@@ -469,6 +481,15 @@ async def cb_worker_panel(callback: CallbackQuery) -> None:
 async def cb_worker_connect(callback: CallbackQuery, state: FSMContext) -> None:
     if callback.message is None or callback.message.chat.type != "private":
         await callback.answer("Khusus chat pribadi bot.", show_alert=True)
+        return
+    factory = get_session_factory()
+    async with factory() as db:
+        rank = await get_user_rank(db, callback.from_user.id)
+    if rank == "basic":
+        await callback.answer(
+            "Fitur worker pribadi khusus VIP. Akun Basic otomatis memakai worker bersama.",
+            show_alert=True,
+        )
         return
     await _cancel_login(callback.from_user.id, state)
     await _clear_prompt_msgs(callback.bot, callback.from_user.id)

@@ -9,7 +9,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from app.access_service import is_staff
 from app.config import get_settings
-from app.database import TelegramUser, get_session_factory
+from app.database import BotGroup, TelegramUser, get_session_factory
 from app.force_join_service import get_missing_force_join_channels
 
 
@@ -51,6 +51,37 @@ class UserActivityMiddleware(BaseMiddleware):
                         record.language_code = user.language_code or ""
                         record.last_seen_at = now
                         await session.commit()
+        chat = getattr(event, "chat", None)
+        if chat is None and isinstance(event, CallbackQuery) and event.message is not None:
+            chat = event.message.chat
+        if chat is not None and getattr(chat, "type", None) in ("group", "supergroup"):
+            try:
+                now_grp = datetime.now(ZoneInfo(get_settings().timezone))
+                factory = get_session_factory()
+                async with factory() as session:
+                    grp = await session.get(BotGroup, chat.id)
+                    title = getattr(chat, "title", None) or ""
+                    if grp is None:
+                        session.add(BotGroup(
+                            chat_id=chat.id,
+                            title=title[:255],
+                            chat_type=chat.type,
+                            is_active=True,
+                            last_seen_at=now_grp,
+                        ))
+                        await session.commit()
+                    else:
+                        last = grp.last_seen_at
+                        if last.tzinfo is None:
+                            last = last.replace(tzinfo=ZoneInfo(get_settings().timezone))
+                        if grp.title != title[:255] or not grp.is_active or (now_grp - last).total_seconds() >= 300:
+                            grp.title = title[:255]
+                            grp.chat_type = chat.type
+                            grp.is_active = True
+                            grp.last_seen_at = now_grp
+                            await session.commit()
+            except Exception:
+                pass
         return await handler(event, data)
 
 

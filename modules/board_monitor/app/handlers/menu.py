@@ -28,7 +28,6 @@ def _menu_keyboard(staff_role: str | None = None) -> InlineKeyboardMarkup:
             styled_button("📌 Board Monitor", callback_data="menu:boards", style="primary"),
             styled_button("🔎 Scan WTB", callback_data="menu:keywords", style="primary"),
         ],
-        [styled_button("🔌 Akun Pemantau", callback_data="worker:panel")],
         [
             styled_button("👤 Akun Saya", callback_data="suite:account"),
             styled_button("👑 Membership", callback_data="suite:membership"),
@@ -182,7 +181,7 @@ async def show_board_monitor(callback: CallbackQuery) -> None:
             "Kelola MasterPoll Request Board, arsip request, Scan WTB, "
             "akun pemantau, dan notifikasi.",
             parse_mode="HTML",
-            reply_markup=markup,
+            reply_markup=_board_menu_keyboard(),
         )
     await callback.answer()
 
@@ -291,16 +290,16 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(text="➕ Tambah Sumber", callback_data="kw_ui:add_source"),
-                InlineKeyboardButton(text="📋 Daftar Sumber", callback_data="kw_ui:list_sources"),
+                styled_button("➕ Tambah Sumber", callback_data="kw_ui:add_source", style="success"),
+                styled_button("📋 Daftar Sumber", callback_data="kw_ui:list_sources", style="primary"),
             ],
             [
-                InlineKeyboardButton(text="➕ Tambah Keyword", callback_data="kw_ui:add_kw"),
-                InlineKeyboardButton(text="🔑 Daftar Keyword", callback_data="kw_ui:list_kw"),
+                styled_button("➕ Tambah Keyword", callback_data="kw_ui:add_kw", style="success"),
+                styled_button("🔑 Daftar Keyword", callback_data="kw_ui:list_kw", style="primary"),
             ],
             [
-                InlineKeyboardButton(text="🚫 Tambah Banned", callback_data="kw_ui:add_banned"),
-                InlineKeyboardButton(text="📋 Daftar Banned", callback_data="kw_ui:list_banned"),
+                styled_button("🚫 Tambah Banned", callback_data="kw_ui:add_banned", style="danger"),
+                styled_button("📋 Daftar Banned", callback_data="kw_ui:list_banned"),
             ],
             [
                 styled_button("📍 Tujuan Notif WTB", callback_data="dest:mod:keyword_alert"),

@@ -401,6 +401,19 @@ class SupportMessage(Base):
     )
 
 
+class BotGroup(Base):
+    """Groups/supergroups where the bot has been observed, for Owner Broadcast."""
+    __tablename__ = "bot_groups"
+
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    chat_type: Mapped[str] = mapped_column(String(32), nullable=False, default="supergroup")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
+
 class BroadcastLog(Base):
     """Audit record for broadcasts sent by Owner or Admin."""
 

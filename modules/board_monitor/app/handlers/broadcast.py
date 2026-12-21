@@ -11,7 +11,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from app.access_service import RANK_LABELS, is_staff, list_user_ids_by_rank
-from app.database import BroadcastLog, get_session_factory
+from app.database import BotGroup, BroadcastLog, NotificationDestination, get_session_factory
 from app.handlers.ui import render_callback
 
 logger = logging.getLogger("board_monitor.broadcast")
@@ -23,9 +23,45 @@ class BroadcastState(StatesGroup):
     waiting_for_confirm = State()
 
 
+BC_LABELS = {
+    **RANK_LABELS,
+    "groups": "Semua Grup Bot",
+    "all_with_groups": "Semua (DM + Grup)",
+}
+
+
+async def _list_group_chat_ids(session) -> list[int]:
+    from sqlalchemy import select
+    ids: set[int] = set()
+    grp_rows = (await session.scalars(select(BotGroup.chat_id).where(BotGroup.is_active.is_(True)))).all()
+    ids.update(grp_rows)
+    dest_rows = (await session.scalars(
+        select(NotificationDestination.chat_id).where(
+            NotificationDestination.is_active.is_(True),
+            NotificationDestination.chat_type.in_(("group", "supergroup")),
+        )
+    )).all()
+    ids.update(dest_rows)
+    return sorted(ids)
+
+
+async def _resolve_recipients(session, target: str) -> list[int]:
+    if target == "groups":
+        return await _list_group_chat_ids(session)
+    if target == "all_with_groups":
+        users = await list_user_ids_by_rank(session, "all")
+        groups = await _list_group_chat_ids(session)
+        return list(dict.fromkeys([*users, *groups]))
+    return await list_user_ids_by_rank(session, target)
+
+
 def _target_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🌐 Semua Pengguna", callback_data="bc:target:all")],
+        [InlineKeyboardButton(text="🌐 Semua (DM + Grup)", callback_data="bc:target:all_with_groups")],
+        [
+            InlineKeyboardButton(text="💬 Semua DM User", callback_data="bc:target:all"),
+            InlineKeyboardButton(text="👥 Semua Grup Bot", callback_data="bc:target:groups"),
+        ],
         [
             InlineKeyboardButton(text="👤 Basic", callback_data="bc:target:basic"),
             InlineKeyboardButton(text="💎 VIP", callback_data="bc:target:vip"),
@@ -117,23 +153,23 @@ async def select_broadcast_target(callback: CallbackQuery, state: FSMContext) ->
         await callback.answer("Khusus chat pribadi.", show_alert=True)
         return
     target_rank = (callback.data or "").split(":", 2)[2]
-    if target_rank not in RANK_LABELS:
+    if target_rank not in BC_LABELS:
         await callback.answer("Target tidak valid.", show_alert=True)
         return
     factory = get_session_factory()
     async with factory() as session:
-        recipients = await list_user_ids_by_rank(session, target_rank)
+        recipients = await _resolve_recipients(session, target_rank)
     if not recipients:
         await callback.answer(
-            f"Belum ada pengguna untuk target {RANK_LABELS[target_rank]}.", show_alert=True
+            f"Belum ada penerima untuk target {BC_LABELS[target_rank]}.", show_alert=True
         )
         return
     await state.set_state(BroadcastState.waiting_for_content)
     await state.update_data(target_rank=target_rank, recipient_count=len(recipients))
     await render_callback(
         callback,
-        f"<b>📢 Broadcast → {RANK_LABELS[target_rank]}</b>\n"
-        f"Estimasi penerima: <b>{len(recipients)}</b> pengguna.\n\n"
+        f"<b>📢 Broadcast → {BC_LABELS[target_rank]}</b>\n"
+        f"Estimasi penerima: <b>{len(recipients)}</b> chat (DM/grup).\n\n"
         "Kirim pesan yang ingin di-broadcast (mendukung teks, foto, video, dokumen, atau audio).\n"
         "Kirim /cancel untuk membatalkan.",
         parse_mode="HTML",
@@ -166,8 +202,8 @@ async def receive_broadcast_content(message: Message, state: FSMContext) -> None
     await state.set_state(BroadcastState.waiting_for_confirm)
     await message.answer(
         f"<b>Konfirmasi Broadcast</b>\n\n"
-        f"• Target: <b>{RANK_LABELS.get(target_rank, target_rank)}</b>\n"
-        f"• Jumlah penerima: <b>{recipient_count}</b> pengguna\n\n"
+        f"• Target: <b>{BC_LABELS.get(target_rank, target_rank)}</b>\n"
+        f"• Jumlah penerima: <b>{recipient_count}</b> chat\n\n"
         "Pastikan pesan di atas sudah benar sebelum dikirim.",
         parse_mode="HTML",
         reply_markup=_confirm_keyboard(),
@@ -194,13 +230,13 @@ async def execute_broadcast(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer("Mengirim broadcast...")
     await render_callback(
         callback,
-        f"⏳ Sedang mengirim broadcast ke target <b>{RANK_LABELS.get(target_rank, target_rank)}</b>...",
+        f"⏳ Sedang mengirim broadcast ke target <b>{BC_LABELS.get(target_rank, target_rank)}</b>...",
         parse_mode="HTML",
     )
 
     factory = get_session_factory()
     async with factory() as session:
-        recipients = await list_user_ids_by_rank(session, target_rank)
+        recipients = await _resolve_recipients(session, target_rank)
 
     sent = 0
     failed = 0
@@ -230,7 +266,7 @@ async def execute_broadcast(callback: CallbackQuery, state: FSMContext) -> None:
     await render_callback(
         callback,
         "<b>✅ Broadcast Selesai</b>\n\n"
-        f"• Target: <b>{RANK_LABELS.get(target_rank, target_rank)}</b>\n"
+        f"• Target: <b>{BC_LABELS.get(target_rank, target_rank)}</b>\n"
         f"• Total penerima: <b>{len(recipients)}</b>\n"
         f"• Terkirim: <b>{sent}</b>\n"
         f"• Gagal: <b>{failed}</b>",

@@ -21,6 +21,7 @@ from app.access_service import (
     rank_badge,
 )
 from app.database import (
+    BotGroup,
     KeywordRule,
     KeywordSource,
     MonitoringIdentity,
@@ -30,7 +31,7 @@ from app.database import (
     WorkerHeartbeat,
     get_session_factory,
 )
-from app.handlers.ui import render_callback
+from app.handlers.ui import render_callback, styled_button
 
 router = Router(name="owner_dashboard")
 
@@ -55,7 +56,10 @@ def _panel_keyboard(identities: list[MonitoringIdentity], viewer_is_owner: bool)
     ]
     if viewer_is_owner:
         rows[1].append(InlineKeyboardButton(text="👑 Kelola Rank", callback_data="ranks:open"))
-        rows.append([InlineKeyboardButton(text="📊 Master Excel (Semua Board)", callback_data="owner:master_xlsx")])
+        rows.append([
+            styled_button("📊 Master Excel", callback_data="owner:master_xlsx", style="primary"),
+            styled_button("🩺 Status Bot", callback_data="owner:status", style="success"),
+        ])
     for item in identities:
         toggle_label = f"⏸ Putuskan #{item.id}" if item.is_active else f"▶️ Aktifkan #{item.id}"
         type_label = f"👤 User #{item.id}" if item.identity_type == "system" else f"⚙️ Worker #{item.id}"
@@ -137,6 +141,63 @@ async def owner_dashboard(message: Message) -> None:
         return
     text, markup = await _build_dashboard_payload(message.from_user.id)
     await message.answer(text, parse_mode="HTML", reply_markup=markup)
+
+
+@router.callback_query(F.data == "owner:status")
+async def owner_status_callback(callback: CallbackQuery) -> None:
+    if not await _ensure_staff(callback.from_user.id if callback.from_user else None):
+        await callback.answer("Khusus Owner/Admin.", show_alert=True)
+        return
+    if callback.message is None or callback.message.chat.type != "private":
+        await callback.answer("Khusus chat pribadi.", show_alert=True)
+        return
+    import os
+    now = datetime.now(timezone.utc)
+    factory = get_session_factory()
+    async with factory() as session:
+        total_users = await session.scalar(select(func.count()).select_from(TelegramUser)) or 0
+        total_groups = await session.scalar(select(func.count()).select_from(BotGroup).where(BotGroup.is_active.is_(True))) or 0
+        active_boards = await session.scalar(select(func.count()).select_from(RequestBoard).where(RequestBoard.is_active.is_(True))) or 0
+        active_sources = await session.scalar(select(func.count()).select_from(KeywordSource).where(KeywordSource.is_active.is_(True))) or 0
+        active_keywords = await session.scalar(select(func.count()).select_from(KeywordRule).where(KeywordRule.is_active.is_(True))) or 0
+        heartbeat = await session.get(WorkerHeartbeat, "mtproto")
+    if heartbeat is None:
+        wk = "Belum pernah terhubung"
+    else:
+        seen = heartbeat.last_seen_at
+        if seen.tzinfo is None:
+            seen = seen.replace(tzinfo=timezone.utc)
+        online = heartbeat.status == "online" and now - seen < timedelta(seconds=90)
+        wk = f"{'🟢 Online' if online else '🔴 Offline'} ({seen.strftime('%d-%m %H:%M UTC')})"
+    sheet_id = (os.getenv("MASTER_GSHEET_ID") or "").strip()
+    sa_val = (os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON") or "").strip()
+    if sheet_id and sa_val:
+        if sa_val.startswith("{"):
+            gs_status = "🟢 Aktif (inline JSON)"
+        elif os.path.isfile(sa_val):
+            gs_status = f"🟢 Aktif ({os.path.basename(sa_val)})"
+        else:
+            gs_status = f"⚠️ File key tidak ditemukan: {html.escape(sa_val)}"
+    elif sheet_id or sa_val:
+        gs_status = "🟡 Belum lengkap (cek MASTER_GSHEET_ID & GOOGLE_SERVICE_ACCOUNT_JSON)"
+    else:
+        gs_status = "⚪ Nonaktif (env belum diisi)"
+    text = (
+        "<b>🩺 Status Bot</b>\n\n"
+        f"• Pengguna terdaftar: <b>{total_users}</b>\n"
+        f"• Grup tercatat (Broadcast): <b>{total_groups}</b>\n"
+        f"• Request Board aktif: <b>{active_boards}</b>\n"
+        f"• Sumber WTB aktif: <b>{active_sources}</b>\n"
+        f"• Keyword/Banned aktif: <b>{active_keywords}</b>\n"
+        f"• MTProto Worker: <b>{wk}</b>\n"
+        f"• Google Sheets Sync: <b>{gs_status}</b>"
+    )
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [styled_button("🔄 Muat Ulang", callback_data="owner:status", style="primary")],
+        [styled_button("↩ Panel Owner", callback_data="owner:panel")],
+    ])
+    await render_callback(callback, text, parse_mode="HTML", reply_markup=markup)
+    await callback.answer()
 
 
 @router.callback_query(F.data == "owner:panel")

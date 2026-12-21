@@ -578,7 +578,7 @@ async def cb_kw_add_source(callback: CallbackQuery, state: FSMContext) -> None:
         await callback.answer("Khusus chat pribadi bot.", show_alert=True)
         return
     await state.clear()
-    await state.set_state(AddKeywordSource.waiting_for_source)
+    await state.set_state(AddKeywordSource.waiting_for_link)
     await render_callback(
         callback,
         "📡 <b>Tambah Sumber Scan WTB (Channel / Grup Publik)</b>\n\n"
@@ -602,7 +602,8 @@ async def cb_kw_add_keyword(callback: CallbackQuery, state: FSMContext) -> None:
         callback,
         "🔑 <b>Tambah Keyword Scan WTB</b>\n\n"
         "Kirim kata kunci yang ingin dipantau:\n"
-        "• <code>wtb</code> — otomatis cocok sebagian maupun kata utuh (tidak peka huruf besar/kecil)\n\n"
+        "• <code>netflix</code> — cocok sebagian maupun kata utuh (tidak peka huruf besar/kecil)\n"
+        "• Bisa banyak sekaligus dipisah koma: <code>netflix, nflx, ntflx</code>\n\n"
         "Kirim /cancel untuk batal.",
         parse_mode="HTML",
         reply_markup=_kw_back_markup(),
@@ -620,7 +621,8 @@ async def cb_kw_add_banned(callback: CallbackQuery, state: FSMContext) -> None:
         callback,
         "🚫 <b>Tambah Banned Keyword Scan WTB</b>\n\n"
         "Kirim kata terlarang (jika pesan mengandung kata ini, notif diabaikan):\n"
-        "• <code>sold</code> atau <code>closed</code> (otomatis sebagian & kata utuh)\n\n"
+        "• <code>murah</code> atau banyak sekaligus pisah koma: <code>murah, sold, closed</code>\n"
+        "• Jika muncul bersama keyword, notifikasi otomatis dibatalkan.\n\n"
         "Kirim /cancel untuk batal.",
         parse_mode="HTML",
         reply_markup=_kw_back_markup(),
@@ -660,11 +662,25 @@ async def _save_keyword_term(message: Message, raw_term: str, is_banned: bool) -
     user = message.from_user
     if user is None:
         return
-    cleaned, match_mode = _parse_keyword_input(raw_term)
-    if not cleaned:
+    # Support comma-separated batch input (e.g. "netflix, nflx, ntflx").
+    raw_items = [part.strip() for part in raw_term.replace("\n", ",").split(",") if part.strip()]
+    terms: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for part in raw_items:
+        cleaned, match_mode = _parse_keyword_input(part)
+        key = cleaned.casefold()
+        if cleaned and key not in seen:
+            seen.add(key)
+            terms.append((cleaned, match_mode))
+    if not terms:
         await message.answer("Kata kunci tidak boleh kosong.", reply_markup=_kw_back_markup())
         return
+
     factory = get_session_factory()
+    saved_rules = []
+    skipped_limit = 0
+    errors: list[str] = []
+    linked_count = 0
     async with factory() as session:
         plan_name, plan = await _get_user_plan(session, user.id)
         if not plan.keyword_alert:
@@ -673,27 +689,8 @@ async def _save_keyword_term(message: Message, raw_term: str, is_banned: bool) -
                 reply_markup=_kw_back_markup(),
             )
             return
-        if not is_banned:
-            active_count = await session.scalar(select(func.count()).select_from(KeywordRule).where(
-                KeywordRule.owner_id == user.id,
-                KeywordRule.is_active.is_(True),
-                KeywordRule.is_banned.is_(False),
-            ))
-            if (active_count or 0) >= plan.max_keywords:
-                await message.answer(
-                    f"Batas keyword paket {plan_name.upper()} sudah tercapai ({plan.max_keywords}).",
-                    reply_markup=_kw_back_markup(),
-                )
-                return
-        try:
-            rule = await add_keyword_rule(
-                session, user.id, cleaned, match_mode=match_mode, is_banned=is_banned
-            )
-        except ValueError as exc:
-            await message.answer(f"⚠️ {exc}", reply_markup=_kw_back_markup())
-            return
-
-        linked_count = 0
+        sources = []
+        active_count = 0
         if not is_banned:
             sources = list((await session.scalars(
                 select(KeywordSource).where(
@@ -701,22 +698,61 @@ async def _save_keyword_term(message: Message, raw_term: str, is_banned: bool) -
                     KeywordSource.is_active.is_(True),
                 )
             )).all())
-            for src in sources:
-                await attach_keyword_to_source(session, user.id, rule.id, src.id)
-                linked_count += 1
+            active_count = await session.scalar(select(func.count()).select_from(KeywordRule).where(
+                KeywordRule.owner_id == user.id,
+                KeywordRule.is_active.is_(True),
+                KeywordRule.is_banned.is_(False),
+            )) or 0
+        for cleaned, match_mode in terms:
+            if not is_banned and active_count >= plan.max_keywords:
+                skipped_limit += 1
+                continue
+            try:
+                rule = await add_keyword_rule(
+                    session, user.id, cleaned, match_mode=match_mode, is_banned=is_banned
+                )
+            except ValueError as exc:
+                errors.append(f"{cleaned}: {exc}")
+                continue
+            saved_rules.append(rule)
+            if not is_banned:
+                active_count += 1
+                for src in sources:
+                    await attach_keyword_to_source(session, user.id, rule.id, src.id)
+                linked_count = len(sources)
 
-    label = "🚫 Banned keyword" if is_banned else "🔑 Keyword"
-    mode_label = "otomatis (sebagian & utuh)"
-    link_note = (
-        f"\n🔗 Otomatis dihubungkan ke <b>{linked_count}</b> sumber aktif."
-        if (not is_banned and linked_count > 0)
-        else ("\n<i>Tambahkan sumber lewat tombol ➕ Tambah Sumber agar notif aktif.</i>" if not is_banned else "")
-    )
-    await message.answer(
-        f"✅ {label} <b>{html.escape(rule.keyword)}</b> (<code>#{rule.id}</code>, {mode_label}) tersimpan.{link_note}",
-        parse_mode="HTML",
-        reply_markup=_kw_back_markup(),
-    )
+    if not saved_rules:
+        if skipped_limit:
+            await message.answer(
+                f"Batas keyword paket {plan_name.upper()} sudah tercapai ({plan.max_keywords}).",
+                reply_markup=_kw_back_markup(),
+            )
+        else:
+            await message.answer(
+                "⚠️ " + "\n".join(errors or ["Tidak ada kata kunci yang valid."]),
+                reply_markup=_kw_back_markup(),
+            )
+        return
+
+    label = "🚫 Banned" if is_banned else "🔑 Keyword"
+    if len(saved_rules) == 1:
+        r = saved_rules[0]
+        summary = f"✅ {label} <b>{html.escape(r.keyword)}</b> (<code>#{r.id}</code>) tersimpan."
+    else:
+        items_str = ", ".join(f"<b>{html.escape(r.keyword)}</b>" for r in saved_rules)
+        summary = f"✅ {len(saved_rules)} {label.lower()} tersimpan: {items_str}"
+    notes: list[str] = []
+    if not is_banned:
+        if linked_count > 0:
+            notes.append(f"🔗 Terhubung otomatis ke <b>{linked_count}</b> sumber aktif.")
+        else:
+            notes.append("<i>Tambahkan sumber lewat ➕ Tambah Sumber agar notif aktif.</i>")
+    if skipped_limit:
+        notes.append(f"⚠️ {skipped_limit} dilewati karena batas paket {plan_name.upper()} ({plan.max_keywords}).")
+    if errors:
+        notes.append("⚠️ " + "; ".join(html.escape(e) for e in errors))
+    text = summary + ("\n" + "\n".join(notes) if notes else "")
+    await message.answer(text, parse_mode="HTML", reply_markup=_kw_back_markup())
 
 
 @router.callback_query(F.data == "kw_ui:list_sources")
