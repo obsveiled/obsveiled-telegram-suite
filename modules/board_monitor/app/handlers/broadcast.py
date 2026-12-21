@@ -38,7 +38,7 @@ async def _list_group_chat_ids(session) -> list[int]:
     dest_rows = (await session.scalars(
         select(NotificationDestination.chat_id).where(
             NotificationDestination.is_active.is_(True),
-            NotificationDestination.chat_type.in_(("group", "supergroup")),
+            NotificationDestination.destination_type == "group",
         )
     )).all()
     ids.update(dest_rows)
