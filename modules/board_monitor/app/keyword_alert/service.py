@@ -146,8 +146,7 @@ async def find_keyword_matches(
         return []
     query = (
         select(KeywordRule, KeywordSource)
-        .join(KeywordRuleSource, KeywordRuleSource.rule_id == KeywordRule.id)
-        .join(KeywordSource, KeywordSource.id == KeywordRuleSource.source_id)
+        .join(KeywordSource, KeywordSource.owner_id == KeywordRule.owner_id)
         .where(
             KeywordSource.chat_id == chat_id,
             KeywordSource.is_active.is_(True),

@@ -73,16 +73,17 @@ async def receive_source_link(message: Message, state: FSMContext) -> None:
     value = message.text.strip()
     private = PRIVATE_LINK.search(value)
     public = PUBLIC_LINK.search(value)
+    bare_username = re.fullmatch(r"@([A-Za-z][A-Za-z0-9_]{3,})", value)
     if private:
         await message.answer(
             "⚠️ <b>Hanya mendukung grup/channel publik.</b>\n"
             "Scan WTB tidak memantau grup atau channel privat. "
-            "Kirim link publik seperti <code>https://t.me/nama_grup</code>.",
+            "Kirim link publik seperti <code>https://t.me/nama_grup</code> atau <code>@nama_grup</code>.",
             parse_mode="HTML",
         )
         return
-    elif public:
-        username = public.group(1)
+    elif public or bare_username:
+        username = public.group(1) if public else bare_username.group(1)
         try:
             chat = await message.bot.get_chat(f"@{username}")
         except Exception:
@@ -224,7 +225,7 @@ async def choose_keyword_identity(callback: CallbackQuery, state: FSMContext) ->
             f"ID sumber: <code>{source.id}</code>\n"
             f"Nama: <b>{html.escape(title)}</b>\n"
             f"Akun pemantau: <b>{'System' if identity.identity_type == 'system' else 'Akun pribadi'}</b>\n\n"
-            "Hubungkan keyword ke sumber ini menggunakan /keyword_link.",
+            "Semua keyword & banned word aktifmu otomatis berlaku di sumber ini.",
             parse_mode="HTML",
         )
     await callback.answer("Base channel ditambahkan.")
