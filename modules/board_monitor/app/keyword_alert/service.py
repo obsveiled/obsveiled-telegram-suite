@@ -33,12 +33,13 @@ class KeywordMatch:
 def text_matches_keyword(
     message_text: str,
     normalized_keyword: str,
-    match_mode: str = "substring",
+    match_mode: str = "whole_word",
 ) -> bool:
-    """Unified case-insensitive matching covering both partial and whole-word hits."""
+    """Case-insensitive whole-word matching so short keywords like 'ava' don't hit 'avail'."""
     if not message_text or not normalized_keyword:
         return False
-    return normalized_keyword in message_text.casefold()
+    pattern = rf"(?<![\w]){re.escape(normalized_keyword)}(?![\w])"
+    return bool(re.search(pattern, message_text.casefold()))
 
 
 async def add_keyword_source(

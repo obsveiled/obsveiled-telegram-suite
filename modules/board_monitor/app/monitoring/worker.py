@@ -119,12 +119,15 @@ async def _deliver_user_notification(
                     NotificationDestination.is_active.is_(True),
                 )
             )).all())
+    elif module == "request_board":
+        # Per-board routing rule: boards with no explicit destination ALWAYS default to DM only.
+        # Ignore any legacy global 'both' row stored from older versions.
+        send_dm = True
+        destinations = []
     else:
         pref = await session.get(UserNotificationPreference, owner_id)
         if pref is None:
             delivery_mode = "dm_only"
-        elif module == "request_board":
-            delivery_mode = pref.board_delivery_mode or pref.delivery_mode or "dm_only"
         elif module == "keyword_alert":
             delivery_mode = pref.wtb_delivery_mode or pref.delivery_mode or "dm_only"
         else:

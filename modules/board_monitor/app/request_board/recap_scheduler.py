@@ -53,20 +53,8 @@ async def _resolve_board_targets(session, board: RequestBoard) -> tuple[bool, li
             chat_ids = [d.chat_id for d in dests]
         return send_dm, chat_ids
 
-    pref = await session.get(UserNotificationPreference, board.owner_id)
-    mode = (pref.board_delivery_mode if pref is not None else "dm_only") or "dm_only"
-    send_dm = mode in {"both", "dm_only"}
-    chat_ids = []
-    if mode in {"both", "group_only"}:
-        dests = list((await session.scalars(
-            select(NotificationDestination).where(
-                NotificationDestination.owner_id == board.owner_id,
-                NotificationDestination.is_active.is_(True),
-                NotificationDestination.module.in_(("request_board", "all")),
-            )
-        )).all())
-        chat_ids = [d.chat_id for d in dests]
-    return send_dm, chat_ids
+    # Boards with no explicit group route always default strictly to DM only.
+    return True, []
 
 
 async def _send_text_to_board_targets(
