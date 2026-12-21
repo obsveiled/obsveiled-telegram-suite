@@ -267,9 +267,9 @@ class UserNotificationPreference(Base):
     __tablename__ = "user_notification_prefs"
 
     owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    delivery_mode: Mapped[str] = mapped_column(String(16), default="both", nullable=False)
-    board_delivery_mode: Mapped[str] = mapped_column(String(16), default="both", nullable=False)
-    wtb_delivery_mode: Mapped[str] = mapped_column(String(16), default="both", nullable=False)
+    delivery_mode: Mapped[str] = mapped_column(String(16), default="dm_only", nullable=False)
+    board_delivery_mode: Mapped[str] = mapped_column(String(16), default="dm_only", nullable=False)
+    wtb_delivery_mode: Mapped[str] = mapped_column(String(16), default="dm_only", nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
@@ -497,8 +497,8 @@ def _apply_sqlite_column_migrations(sync_connection) -> None:
             ("module", "VARCHAR(32) NOT NULL DEFAULT 'all'"),
         ],
         "user_notification_prefs": [
-            ("board_delivery_mode", "VARCHAR(16) NOT NULL DEFAULT 'both'"),
-            ("wtb_delivery_mode", "VARCHAR(16) NOT NULL DEFAULT 'both'"),
+            ("board_delivery_mode", "VARCHAR(16) NOT NULL DEFAULT 'dm_only'"),
+            ("wtb_delivery_mode", "VARCHAR(16) NOT NULL DEFAULT 'dm_only'"),
         ],
     }
     for table, columns in migrations.items():

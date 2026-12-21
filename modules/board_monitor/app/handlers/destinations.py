@@ -37,23 +37,23 @@ class DestinationAddStates(StatesGroup):
 async def _get_module_mode(session, owner_id: int, module: str) -> str:
     pref = await session.get(UserNotificationPreference, owner_id)
     if pref is None:
-        return "both"
+        return "dm_only"
     raw = pref.board_delivery_mode if module == "request_board" else pref.wtb_delivery_mode
-    mode = raw or pref.delivery_mode or "both"
-    return mode if mode in VALID_MODES else "both"
+    mode = raw or pref.delivery_mode or "dm_only"
+    return mode if mode in VALID_MODES else "dm_only"
 
 
 async def _set_module_mode(session, owner_id: int, module: str, mode: str) -> str:
     if mode not in VALID_MODES:
-        mode = "both"
+        mode = "dm_only"
     pref = await session.get(UserNotificationPreference, owner_id)
     now = datetime.now(timezone.utc)
     if pref is None:
         pref = UserNotificationPreference(
             owner_id=owner_id,
-            delivery_mode="both",
-            board_delivery_mode=mode if module == "request_board" else "both",
-            wtb_delivery_mode=mode if module == "keyword_alert" else "both",
+            delivery_mode="dm_only",
+            board_delivery_mode=mode if module == "request_board" else "dm_only",
+            wtb_delivery_mode=mode if module == "keyword_alert" else "dm_only",
             updated_at=now,
         )
         session.add(pref)

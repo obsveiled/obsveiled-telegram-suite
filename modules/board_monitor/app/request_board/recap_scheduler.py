@@ -54,7 +54,7 @@ async def _resolve_board_targets(session, board: RequestBoard) -> tuple[bool, li
         return send_dm, chat_ids
 
     pref = await session.get(UserNotificationPreference, board.owner_id)
-    mode = (pref.board_delivery_mode if pref is not None else "both") or "both"
+    mode = (pref.board_delivery_mode if pref is not None else "dm_only") or "dm_only"
     send_dm = mode in {"both", "dm_only"}
     chat_ids = []
     if mode in {"both", "group_only"}:

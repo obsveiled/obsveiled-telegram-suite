@@ -122,15 +122,15 @@ async def _deliver_user_notification(
     else:
         pref = await session.get(UserNotificationPreference, owner_id)
         if pref is None:
-            delivery_mode = "both"
+            delivery_mode = "dm_only"
         elif module == "request_board":
-            delivery_mode = pref.board_delivery_mode or pref.delivery_mode or "both"
+            delivery_mode = pref.board_delivery_mode or pref.delivery_mode or "dm_only"
         elif module == "keyword_alert":
-            delivery_mode = pref.wtb_delivery_mode or pref.delivery_mode or "both"
+            delivery_mode = pref.wtb_delivery_mode or pref.delivery_mode or "dm_only"
         else:
-            delivery_mode = pref.delivery_mode or "both"
+            delivery_mode = pref.delivery_mode or "dm_only"
         if delivery_mode not in {"both", "dm_only", "group_only"}:
-            delivery_mode = "both"
+            delivery_mode = "dm_only"
         send_dm = delivery_mode in {"both", "dm_only"}
         if delivery_mode in {"both", "group_only"}:
             destinations = list((await session.scalars(
