@@ -496,15 +496,26 @@ async def _handle_new_message(bot: Bot, identity_label: str, event) -> None:
     message_text = event.message.message or ""
     if not message_text:
         return
+    chat_fetched = False
+    live_username = None
     try:
         chat = await event.get_chat()
-        live_username = getattr(chat, "username", None)
+        if chat is not None:
+            chat_fetched = True
+            live_username = getattr(chat, "username", None)
+            if not live_username:
+                # Channels with collectible/multiple usernames store them in `chat.usernames`.
+                usernames = getattr(chat, "usernames", None) or []
+                for u in usernames:
+                    if getattr(u, "active", True) and getattr(u, "username", None):
+                        live_username = u.username
+                        break
     except Exception:
-        live_username = None
+        chat_fetched = False
     factory = get_session_factory()
     async with factory() as session:
-        # Public-only enforcement: if a previously public source lost its username,
-        # pause it and notify its owner.
+        # Public-only enforcement: only pause if get_chat() SUCCEEDED and confirmed
+        # the channel truly has no active public username (never pause on transient errors).
         active_sources = list((await session.scalars(
             select(KeywordSource).where(
                 KeywordSource.chat_id == event.chat_id,
@@ -512,10 +523,13 @@ async def _handle_new_message(bot: Bot, identity_label: str, event) -> None:
                 KeywordSource.is_active.is_(True),
             )
         )).all())
-        if active_sources and not live_username:
+        if chat_fetched and active_sources and not live_username:
             for src in active_sources:
                 if src.chat_username:
-                    src.is_active = False
+                    fresh = await session.get(KeywordSource, src.id)
+                    if fresh is None or not fresh.is_active:
+                        continue
+                    fresh.is_active = False
                     await session.commit()
                     await _deliver_user_notification(
                         bot,
