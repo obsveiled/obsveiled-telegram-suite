@@ -311,7 +311,7 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                     })
                     text = await render_message(session, "board_new_request", context)
                     await _deliver_user_notification(
-                        bot, session, board.owner_id, text, "request_board", board_markup
+                        bot, session, board.owner_id, text, "request_board", board_markup, board_id=board.id
                     )
                 for deleted_entry in result.deleted_entries:
                     del_text = (
@@ -322,7 +322,7 @@ async def _handle_board_edit(bot: Bot, identity_label: str, event) -> None:
                         "<i>Request tetap disimpan di arsip dengan label Hilang dari board.</i>"
                     )
                     await _deliver_user_notification(
-                        bot, session, board.owner_id, del_text, "request_board", board_markup
+                        bot, session, board.owner_id, del_text, "request_board", board_markup, board_id=board.id
                     )
 
 
