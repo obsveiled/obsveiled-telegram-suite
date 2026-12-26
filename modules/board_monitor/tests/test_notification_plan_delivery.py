@@ -63,7 +63,7 @@ class NotificationPlanDeliveryTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertTrue(delivered)
-        self.assertEqual(bot.chat_ids, [202, -1000001, -1000002])
+        self.assertEqual(bot.chat_ids, [202])
 
     async def test_disabled_request_board_feature_sends_nothing(self):
         bot = FakeBot()

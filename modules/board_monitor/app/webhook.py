@@ -18,6 +18,7 @@ from aiogram.types import ErrorEvent, Update
 
 from app.config import get_settings
 from app.database import get_session_factory
+from app.handlers.ui import install_bot_typing_middleware
 from app.fsm_storage import PersistentFSMStorage
 from app.template_service import render_message
 from app.handlers.destinations import router as destinations_router
@@ -124,6 +125,7 @@ async def start_board_monitor() -> None:
         token=settings.bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
+    install_bot_typing_middleware(bot)
     dispatcher = build_dispatcher()
     background_tasks = [
         asyncio.create_task(vip_expiry_notifier(bot), name="vip-expiry-notifier"),
