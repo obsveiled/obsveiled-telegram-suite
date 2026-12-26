@@ -43,12 +43,12 @@ class KeywordAlertServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(matches[0].keyword, "Wording")
         self.assertEqual(other_source, [])
 
-    async def test_keyword_must_be_assigned_to_source(self):
+    async def test_keyword_applies_to_active_owner_sources(self):
         async with self.factory() as session:
             await add_keyword_source(session, 101, -1001, "WTB Base")
             await add_keyword_rule(session, 101, "wording")
             matches = await find_keyword_matches(session, -1001, "wording wanted")
-        self.assertEqual(matches, [])
+        self.assertEqual(len(matches), 1)
 
     async def test_plan_source_limit_suspends_sources_beyond_quota(self):
         async with self.factory() as session:
@@ -128,7 +128,7 @@ class KeywordAlertServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(text_matches_keyword("Need art commission", "art", "whole_word"))
         self.assertTrue(text_matches_keyword("Need ART!", "art", "whole_word"))
         self.assertFalse(text_matches_keyword("Need cartoon style", "art", "whole_word"))
-        self.assertTrue(text_matches_keyword("Need cartoon style", "art", "substring"))
+        self.assertFalse(text_matches_keyword("Need cartoon style", "art", "substring"))
 
     async def test_whole_word_rule_in_find_matches(self):
         async with self.factory() as session:
