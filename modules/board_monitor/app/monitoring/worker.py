@@ -18,6 +18,7 @@ from telethon.tl.functions.channels import JoinChannelRequest
 from telethon.sessions import StringSession
 
 from app.config import get_settings
+from app.handlers.ui import install_bot_typing_middleware
 from app.database import (
     KeywordSource,
     MonitoringIdentity,
@@ -623,6 +624,7 @@ async def run_worker(manage_database: bool = True) -> None:
     if manage_database:
         await init_database()
     bot = Bot(token=settings.bot_token)
+    install_bot_typing_middleware(bot)
     factory = get_session_factory()
     clients: dict[int, TelegramClient] = {}
     run_tasks: dict[int, asyncio.Task] = {}

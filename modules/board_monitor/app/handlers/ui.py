@@ -1,7 +1,8 @@
-"""Shared Telegram UI helpers: delete-and-resend, styled buttons, fast sendMessageDraft streaming."""
+"""Shared Telegram UI helpers: delete-and-resend, styled buttons, global sendMessageDraft streaming."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import html
 import logging
 import random
@@ -10,12 +11,17 @@ from typing import Any
 
 import aiohttp
 from aiogram import Bot
+from aiogram.client.default import Default
+from aiogram.methods import DeleteMessage, EditMessageText, SendMessage
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
 logger = logging.getLogger(__name__)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _VALID_STYLES = {"primary", "success", "danger"}
+_in_typing_flow: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "obs_in_typing_flow", default=False
+)
 
 
 def short_label(raw: str | None, max_len: int = 20) -> str:
@@ -51,9 +57,18 @@ def styled_button(
 
 def _plain_preview_text(raw_text: str, parse_mode: str | None) -> str:
     """Strip HTML tags for smooth intermediate draft frames (no broken tags)."""
-    if parse_mode and parse_mode.upper() == "HTML":
+    if isinstance(parse_mode, str) and parse_mode.upper() == "HTML":
+        return html.unescape(_TAG_RE.sub("", raw_text)).strip()
+    if not isinstance(parse_mode, str) and "<" in raw_text and ">" in raw_text:
         return html.unescape(_TAG_RE.sub("", raw_text)).strip()
     return raw_text.strip()
+
+
+def _resolve_parse_mode(method: Any) -> str | None:
+    pm = getattr(method, "parse_mode", None)
+    if isinstance(pm, Default) or pm is None:
+        return None
+    return str(pm)
 
 
 async def stream_draft_preview(
@@ -86,7 +101,6 @@ async def stream_draft_preview(
     frames = []
     for frac in fractions:
         cut = max(4, int(len(target) * frac))
-        # Try to snap cleanly to whitespace boundary
         space = target.find(" ", cut)
         if space != -1 and space - cut < 20:
             cut = space
@@ -117,6 +131,95 @@ async def stream_draft_preview(
         return False
 
 
+def install_bot_typing_middleware(bot: Bot) -> None:
+    """Install global aiogram session middleware so every outgoing DM text uses draft streaming.
+
+    - SendMessage (private DM): streams `sendMessageDraft` preview before sending the final bubble.
+    - EditMessageText (private DM with message_id): deletes the previous bubble, streams draft
+      preview, then sends a fresh final bubble (falling back to normal edit on failure).
+    """
+    session = getattr(bot, "session", None)
+    if session is None or getattr(session, "_typing_middleware_installed", False):
+        return
+
+    async def _typing_request_middleware(make_request: Any, req_bot: Bot, method: Any) -> Any:
+        if _in_typing_flow.get():
+            return await make_request(req_bot, method)
+
+        if isinstance(method, SendMessage):
+            chat_id = getattr(method, "chat_id", None)
+            text = getattr(method, "text", None)
+            if isinstance(chat_id, int) and chat_id > 0 and isinstance(text, str):
+                token = _in_typing_flow.set(True)
+                try:
+                    await stream_draft_preview(
+                        req_bot,
+                        chat_id,
+                        text,
+                        parse_mode=_resolve_parse_mode(method),
+                    )
+                except Exception:
+                    pass
+                finally:
+                    _in_typing_flow.reset(token)
+            return await make_request(req_bot, method)
+
+        if isinstance(method, EditMessageText):
+            chat_id = getattr(method, "chat_id", None)
+            message_id = getattr(method, "message_id", None)
+            text = getattr(method, "text", None)
+            if (
+                isinstance(chat_id, int)
+                and chat_id > 0
+                and isinstance(message_id, int)
+                and isinstance(text, str)
+            ):
+                token = _in_typing_flow.set(True)
+                try:
+                    try:
+                        await make_request(
+                            req_bot,
+                            DeleteMessage(chat_id=chat_id, message_id=message_id),
+                        )
+                    except Exception:
+                        pass
+                    try:
+                        await stream_draft_preview(
+                            req_bot,
+                            chat_id,
+                            text,
+                            parse_mode=_resolve_parse_mode(method),
+                        )
+                    except Exception:
+                        pass
+                    send_kwargs: dict[str, Any] = {
+                        "chat_id": chat_id,
+                        "text": text,
+                    }
+                    for field in (
+                        "parse_mode",
+                        "entities",
+                        "link_preview_options",
+                        "reply_markup",
+                        "business_connection_id",
+                        "disable_web_page_preview",
+                    ):
+                        val = getattr(method, field, None)
+                        if val is not None:
+                            send_kwargs[field] = val
+                    try:
+                        return await make_request(req_bot, SendMessage(**send_kwargs))
+                    except Exception:
+                        return await make_request(req_bot, method)
+                finally:
+                    _in_typing_flow.reset(token)
+
+        return await make_request(req_bot, method)
+
+    session.middleware(_typing_request_middleware)
+    setattr(session, "_typing_middleware_installed", True)
+
+
 async def render_callback(
     callback: CallbackQuery,
     text: str,
@@ -133,7 +236,9 @@ async def render_callback(
         await message.delete()
     except Exception:
         pass
-    if animate and message.chat.type == "private" and message.bot is not None:
+    bot_session = getattr(message.bot, "session", None) if message.bot is not None else None
+    middleware_active = bool(getattr(bot_session, "_typing_middleware_installed", False))
+    if animate and not middleware_active and message.chat.type == "private" and message.bot is not None:
         try:
             await stream_draft_preview(
                 message.bot,

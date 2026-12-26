@@ -29,6 +29,7 @@ from app.handlers.monitoring_accounts import router as monitoring_accounts_route
 from app.handlers.request_boards import router as request_boards_router
 from app.handlers.recap import router as recap_router
 from app.handlers.start import router as start_router
+from app.handlers.ui import install_bot_typing_middleware
 from app.middleware import ForceJoinMiddleware, UserActivityMiddleware
 from app.plan_service import ensure_default_plans, get_effective_plan, get_plan
 from app.template_service import ensure_default_templates, render_message
@@ -174,6 +175,7 @@ async def main(manage_database: bool = True) -> None:
         await ensure_default_plans(session)
 
     bot = Bot(token=settings.bot_token)
+    install_bot_typing_middleware(bot)
     dispatcher = Dispatcher(storage=MemoryStorage())
     activity_middleware = UserActivityMiddleware()
     dispatcher.message.outer_middleware(activity_middleware)
