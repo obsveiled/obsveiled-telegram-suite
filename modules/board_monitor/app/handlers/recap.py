@@ -193,6 +193,7 @@ async def cmd_group_rekap_setting(message: Message) -> None:
         [styled_button(f"⚙️ {short_label(b.source_name, 22)}", callback_data=f"brecap:view:{b.id}", style="primary")]
         for b in boards[:10]
     ]
+    kb_rows.append([styled_button("↩ Menu Utama", callback_data="suite:home")])
     await message.answer(
         "<b>⚙️ Pilih Board untuk Atur Rekap & Reset Chat</b>",
         parse_mode="HTML",

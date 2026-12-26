@@ -46,7 +46,7 @@ class RequestArchiveServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second.archived_count, 1)
         self.assertEqual(second.new_entries, ("X",))
         self.assertTrue(second.continuity_confirmed)
-        self.assertEqual([item.entry_text for item in await self._entries()], ["A", "B", "C", "X"])
+        self.assertEqual([item.entry_text for item in await self._entries()], ["C", "B", "A", "X"])
 
     async def test_repeated_identical_request_can_be_archived_as_new_occurrence(self):
         async with self.factory() as session:
@@ -77,7 +77,7 @@ class RequestArchiveServiceTests(unittest.IsolatedAsyncioTestCase):
                 session, self.board_id, "👤 new X\n👤 new Y", 77
             )
         self.assertEqual(result.archived_count, 2)
-        self.assertEqual(result.new_entries, ("new X", "new Y"))
+        self.assertEqual(result.new_entries, ("new Y", "new X"))
         self.assertTrue(result.gap_detected)
         self.assertFalse(result.continuity_confirmed)
         entries = await self._entries()

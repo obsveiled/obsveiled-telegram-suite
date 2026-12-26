@@ -26,35 +26,32 @@ class RequestBoardArchiveTests(unittest.IsolatedAsyncioTestCase):
                 message_id=55,
                 source_name="Lunox art",
                 chat_username="LunoxArt",
-                last_snapshot_json='["req satu", "req dua"]',
+                last_snapshot_json='["req satu", "req dua", "req tiga"]',
             )
             session.add(board)
             await session.commit()
             await session.refresh(board)
-            session.add(RequestEntry(
-                board_id=board.id,
-                entry_text="req satu",
-                source_message_id=55,
-            ))
-            session.add(RequestEntry(
-                board_id=board.id,
-                entry_text="req dua",
-                source_message_id=55,
-            ))
+            for txt in ("req satu", "req dua", "req tiga"):
+                session.add(RequestEntry(
+                    board_id=board.id,
+                    entry_text=txt,
+                    source_message_id=55,
+                ))
             await session.commit()
 
-            board_text = "📝 Judul\n👤 req tiga\n👤 req satu"
+            board_text = "📝 Judul\n👤 req empat\n👤 req satu\n👤 req tiga"
             result = await process_board_snapshot(session, board.id, board_text, 55)
             rows = list((await session.scalars(
                 select(RequestEntry).where(RequestEntry.board_id == board.id)
             )).all())
 
-        self.assertEqual(result.new_entries, ("req tiga",))
+        self.assertEqual(result.new_entries, ("req empat",))
         self.assertEqual(result.deleted_entries, ("req dua",))
         by_text = {row.entry_text: row for row in rows}
-        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows), 4)
         self.assertFalse(by_text["req satu"].is_deleted)
         self.assertFalse(by_text["req tiga"].is_deleted)
+        self.assertFalse(by_text["req empat"].is_deleted)
         self.assertTrue(by_text["req dua"].is_deleted)
         self.assertIsNotNone(by_text["req dua"].deleted_at)
 
