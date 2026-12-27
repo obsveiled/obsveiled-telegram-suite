@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot, Dispatcher
+from aiogram.exceptions import TelegramForbiddenError
 from aiogram.fsm.storage.memory import MemoryStorage
 from sqlalchemy import func, select
 
@@ -70,6 +71,12 @@ async def vip_expiry_notifier(bot: Bot) -> None:
                 })
                 try:
                     await bot.send_message(subscription.user_id, text, parse_mode="HTML")
+                except TelegramForbiddenError:
+                    logging.info(
+                        "VIP expiry notification skipped (user blocked/unreachable, user_id=%s)",
+                        subscription.user_id,
+                    )
+                    subscription.expired_notified_at = now
                 except Exception as exc:
                     logging.error(
                         "VIP expiry notification failed (user_id=%s): %s",
@@ -142,6 +149,11 @@ async def daily_digest_notifier(bot: Bot) -> None:
                     })
                     try:
                         await bot.send_message(user.telegram_id, text, parse_mode="HTML")
+                    except TelegramForbiddenError:
+                        logging.info(
+                            "Daily digest skipped for %s (user blocked/unreachable, user_id=%s)",
+                            digest_date, user.telegram_id,
+                        )
                     except Exception as exc:
                         logging.error(
                             "Daily digest delivery failed (user_id=%s): %s",
